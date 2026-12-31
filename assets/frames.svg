@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 380" role="img" aria-label="Cumulative frames at 12 matched sample indices">
+<rect width="920" height="380" rx="16" fill="#0e1c2b"/><g font-family="Arial,sans-serif" fill="#d8e7f5" font-size="16">
+<text x="35" y="42" font-size="22" font-weight="bold">Frames shown · cumulative</text>
+<text x="35" y="354" fill="#adbed2">Capture index   /   ~15 seconds between samples   /   higher counts do not imply lower input lag</text>
+<path d="M70 290H840" stroke="#2e4356"/><text x="23" y="295">0</text>
+<path d="M70 240H840" stroke="#2e4356"/><text x="23" y="245">50</text>
+<path d="M70 190H840" stroke="#2e4356"/><text x="23" y="195">100</text>
+<path d="M70 140H840" stroke="#2e4356"/><text x="23" y="145">150</text>
+<path d="M70 90H840" stroke="#2e4356"/><text x="23" y="95">200</text>
+<text x="70" y="317" text-anchor="middle">0</text>
+<text x="140" y="317" text-anchor="middle">1</text>
+<text x="210" y="317" text-anchor="middle">2</text>
+<text x="280" y="317" text-anchor="middle">3</text>
+<text x="350" y="317" text-anchor="middle">4</text>
+<text x="420" y="317" text-anchor="middle">5</text>
+<text x="490" y="317" text-anchor="middle">6</text>
+<text x="560" y="317" text-anchor="middle">7</text>
+<text x="630" y="317" text-anchor="middle">8</text>
+<text x="700" y="317" text-anchor="middle">9</text>
+<text x="770" y="317" text-anchor="middle">10</text>
+<text x="840" y="317" text-anchor="middle">11</text>
+<text x="610" y="42" fill="#61eac8">R31M · 184</text>
+<polyline fill="none" points="70,290 140,290 210,290 280,290 350,286 420,285 490,285 560,253 630,106 700,106 770,106 840,106" stroke="#61eac8" stroke-width="3" />
+<circle cx="70" cy="290" r="5" fill="#61eac8"/>
+<circle cx="140" cy="290" r="5" fill="#61eac8"/>
+<circle cx="210" cy="290" r="5" fill="#61eac8"/>
+<circle cx="280" cy="290" r="5" fill="#61eac8"/>
+<circle cx="350" cy="286" r="5" fill="#61eac8"/>
+<circle cx="420" cy="285" r="5" fill="#61eac8"/>
+<circle cx="490" cy="285" r="5" fill="#61eac8"/>
+<circle cx="560" cy="253" r="5" fill="#61eac8"/>
+<circle cx="630" cy="106" r="5" fill="#61eac8"/>
+<circle cx="700" cy="106" r="5" fill="#61eac8"/>
+<circle cx="770" cy="106" r="5" fill="#61eac8"/>
+<circle cx="840" cy="106" r="5" fill="#61eac8"/>
+<text x="746" y="42" fill="#ffbc66">R31N · 172</text>
+<polyline fill="none" points="70,290 140,290 210,290 280,288 350,286 420,285 490,285 560,285 630,139 700,118 770,118 840,118" stroke="#ffbc66" stroke-width="3" stroke-dasharray="7 5"/>
+<circle cx="70" cy="290" r="3" fill="#ffbc66"/>
+<circle cx="140" cy="290" r="3" fill="#ffbc66"/>
+<circle cx="210" cy="290" r="3" fill="#ffbc66"/>
+<circle cx="280" cy="288" r="3" fill="#ffbc66"/>
+<circle cx="350" cy="286" r="3" fill="#ffbc66"/>
+<circle cx="420" cy="285" r="3" fill="#ffbc66"/>
+<circle cx="490" cy="285" r="3" fill="#ffbc66"/>
+<circle cx="560" cy="285" r="3" fill="#ffbc66"/>
+<circle cx="630" cy="139" r="3" fill="#ffbc66"/>
+<circle cx="700" cy="118" r="3" fill="#ffbc66"/>
+<circle cx="770" cy="118" r="3" fill="#ffbc66"/>
+<circle cx="840" cy="118" r="3" fill="#ffbc66"/>
+</g></svg>

@@ -1,0 +1,69 @@
+{
+  "sha256": "ecb0c0259d2e75d5c1e4641e57228759aa6cc35526c15239c0f5c8a4cb6ff2a1",
+  "ui-total": {
+    "submit": 172,
+    "queued": 172,
+    "show": 172,
+    "ok": 172,
+    "timeout": 0,
+    "ioerr": 0,
+    "vsync": 0,
+    "senderr": 0,
+    "waiterr": 0
+  },
+  "r12-var": {
+    "total": 855113728,
+    "used": 372555776,
+    "available": 482557952,
+    "failures": 0
+  },
+  "touchq": {
+    "in": 105,
+    "out": 105,
+    "lost": 0,
+    "depth": 0,
+    "high": 1,
+    "peak_us": 2805,
+    "copyerr": 0
+  },
+  "r13-io": {
+    "pageins": 534762,
+    "pageouts": 470,
+    "reactivate": 557633,
+    "compress": 262749,
+    "decompress": 171511
+  },
+  "markers": {
+    "poisoned=1": 0,
+    "the dispatch failed:": 0,
+    "crash SpringBoard": 0,
+    "crash backboardd": 0,
+    "crash cameracaptured": 0,
+    "crash watchdogd": 0
+  },
+  "reported_slow_buffers_ms": {
+    "backboardd": [
+      7385
+    ],
+    "iconservicesagent": [
+      71456,
+      17330
+    ],
+    "SpringBoard": []
+  },
+  "build": {
+    "payload": "1b2b9f814c6117f1b90a1bf9e2f78fef2f38f7d451f4e52aaf352e141ed18447",
+    "size": 44206232,
+    "changed_components": [
+      "ramdisk"
+    ],
+    "ram_only": true,
+    "persistent_partition_writes": false,
+    "components": {
+      "loader.efi": "84d34fa733bfc27c7948f45ee303dbf71b26b5588fb92e93c3983ddee639a69b",
+      "kernel": "ae54f02efed0a5d679821f7ec9e754fc445514eb6f8ce12d3455faa4c85752a4",
+      "ramdisk": "15e99a730810167cb0a6fb8501deef4bac971d08bd567b078238c4b0996999c8",
+      "cmdline": "aa97dbc66e44138591cc1bdde4d371958c47adbf27a1d907e23c555f840c63f6"
+    }
+  }
+}

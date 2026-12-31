@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+*.raw
+*.log
+*.tar
+*.img
+*.xnup
+*.bin
+*.efi
+*.dylib
+*.zip
+.env

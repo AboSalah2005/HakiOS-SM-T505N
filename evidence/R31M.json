@@ -1,0 +1,101 @@
+{
+  "sha256": "994453bc05eb7624269acc3bb6343d269bf3b9c2f8c535d6c5b3aa04a7d1b6a7",
+  "ui-total": {
+    "submit": 1674,
+    "queued": 1674,
+    "show": 1674,
+    "ok": 1673,
+    "timeout": 0,
+    "ioerr": 0,
+    "vsync": 0,
+    "senderr": 0,
+    "waiterr": 0
+  },
+  "r12-var": {
+    "total": 855113728,
+    "used": 429015040,
+    "available": 426098688,
+    "failures": 0
+  },
+  "touchq": {
+    "in": 2,
+    "out": 2,
+    "lost": 0,
+    "depth": 0,
+    "high": 1,
+    "peak_us": 36,
+    "copyerr": 0
+  },
+  "r13-io": {
+    "pageins": 1092149,
+    "pageouts": 930,
+    "reactivate": 1179418,
+    "compress": 594549,
+    "decompress": 483749
+  },
+  "markers": {
+    "poisoned=1": 0,
+    "the dispatch failed:": 12,
+    "crash SpringBoard": 0,
+    "crash backboardd": 0,
+    "crash cameracaptured": 13,
+    "crash watchdogd": 0
+  },
+  "reported_slow_buffers_ms": {
+    "backboardd": [
+      10597,
+      108493,
+      1514,
+      1191,
+      1366,
+      1321,
+      1459,
+      9858,
+      1823,
+      1576,
+      1205,
+      1629,
+      3505,
+      1375,
+      2690
+    ],
+    "iconservicesagent": [
+      61157,
+      12388,
+      1388,
+      7445,
+      5869,
+      5927,
+      1456,
+      4209,
+      1033,
+      5656,
+      5386,
+      1573,
+      2235,
+      2603,
+      2990,
+      1527,
+      1611
+    ],
+    "SpringBoard": [
+      3786,
+      12361
+    ]
+  },
+  "build": {
+    "payload": "9c2f5b56707c69e2d7ccb0fe3c049f75fd0c31fe4f31452dd51c029731cb05f7",
+    "size": 44206232,
+    "changed_components": [
+      "kernel"
+    ],
+    "ram_only": true,
+    "persistent_partition_writes": false,
+    "components": {
+      "loader.efi": "84d34fa733bfc27c7948f45ee303dbf71b26b5588fb92e93c3983ddee639a69b",
+      "kernel": "ae54f02efed0a5d679821f7ec9e754fc445514eb6f8ce12d3455faa4c85752a4",
+      "ramdisk": "aa547f74f46555af58c3480e3680887226d00869d726697ed4a70be87112bf64",
+      "cmdline": "aa97dbc66e44138591cc1bdde4d371958c47adbf27a1d907e23c555f840c63f6"
+    }
+  }
+}
