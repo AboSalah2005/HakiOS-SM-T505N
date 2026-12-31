@@ -1,57 +1,57 @@
-[الرئيسية](../README.md) / ٤
+[Home](../README.md) / 04
 
-# دفتر تجارب ٢٦ ديسمبر
+# December 26 experiment log
 
-الاختباران على `gta4l`. البصمات الكاملة للحمولات والمكونات والتسجيلات في [R31M.json](../evidence/R31M.json) و[R31N.json](../evidence/R31N.json). وقت الكمبيوتر المحلي UTC+02:00.
+Both tests ran on `gta4l`. [R31M.json](../evidence/R31M.json) and [R31N.json](../evidence/R31N.json) contain the full payload, component and capture hashes. Times use the host clock at UTC+02:00.
 
-| الخاصية | R31M | R31N |
+| Property | R31M | R31N |
 |---|---|---|
-| تأكيد التشغيل | 22:09:06.950 | 22:19:08.492 |
-| آخر ملف مستخدم | `before-n.raw` عند 22:18:02 | `live-12.raw` عند 22:22:28 |
-| التغطية التقريبية | 535 ثانية | 200 ثانية |
-| حجم XNUP | 44,206,232 بايت | 44,206,232 بايت |
-| التغيير عن سابقتها | النواة مقارنة بـL | ramdisk مقارنة بـM |
-| SHA-256 مختصر للحمولة | `9c2f5b56707c` | `1b2b9f814c61` |
-| بصمة النواة المختصرة | `ae54f02efed0` | `ae54f02efed0` |
-| نهاية الرصد | حفظ السجل ثم إيقاف مقصود | فقد USB في محاولة قراءة العينة 13 |
-| التأكيد البصري | الرئيسية ظاهرة والأيقونات تالفة | لا تأكيد بصري بعد التعديل |
+| Run acknowledged | 22:09:06.950 | 22:19:08.492 |
+| Last file analyzed | `before-n.raw` at 22:18:02 | `live-12.raw` at 22:22:28 |
+| Approximate coverage | 535 seconds | 200 seconds |
+| XNUP size | 44,206,232 bytes | 44,206,232 bytes |
+| Change from previous build | Kernel only compared with L | RAM disk only compared with M |
+| Payload SHA-256 prefix | `9c2f5b56707c` | `1b2b9f814c61` |
+| Kernel SHA-256 prefix | `ae54f02efed0` | `ae54f02efed0` |
+| End of observation | Saved the log and deliberately stopped the session | Lost USB while requesting sample 13 |
+| Visual confirmation | Home Screen visible with damaged icons | No visual confirmation of the change |
 
-## نفس الجزء من بداية التجربتين
+## Comparing the same early window
 
-![عداد العرض](../assets/frames.svg)
+![Cumulative presentation count by capture index](../assets/frames.svg)
 
-أول ١٢ قراءة من `live-00` إلى `live-11`، بفاصل يقارب ١٥ ثانية، ولا تعبّر أرقام الفهارس عن الثواني. أول قراءة غير صفرية كانت في الفهرس ٤ على M و٣ على N. انحصر عداد M في ١٨٤ وN في ١٧٢ بنهاية هذه النافذة. لم يظهر خطأ dispatch في أي منهما خلال النافذة المشتركة. [عرض كل نقطة](../evidence/paired.csv)
+The first 12 captures run from `live-00` through `live-11` at roughly 15-second intervals. The horizontal axis shows sample indices. M first reported a nonzero count at index 4 and N at index 3. The counts reached 184 for M and 172 for N by the end of this window. [All paired samples](../evidence/paired.csv)
 
-**النتيجة المهمة** مقارنة ١٢ خطأ في M بصفر في N من نهاية التسجيلين مضللة. أخطاء M ظهرت بعد النافذة المقارنة. لم نستطع إثبات انتهاء المشكلة في N.
+**Neither run logged a dispatch failure during the shared window.** All twelve errors in M appeared later. Comparing its final count with zero in the shorter N recording would give a misleading impression of a fix.
 
-## آخر عينة من كل نسخة
+## Last available snapshot of each build
 
-| المؤشر | M | N |
+| Metric | M | N |
 |---|---:|---:|
 | `submit / queued / show` | 1674 / 1674 / 1674 | 172 / 172 / 172 |
 | `ok` | 1673 | 172 |
 | `timeout / ioerr / senderr / waiterr` | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 |
-| ظهور `poisoned=1` | 0 | 0 |
-| رسائل انهيار SpringBoard / backboardd | 0 / 0 | 0 / 0 |
-| رسائل انهيار cameracaptured | 13 | 0 |
-| رسائل رفض dispatch | 12 | 0 |
-| آخر `touchq` دخول / خروج / فقد | 2 / 2 / 0 | 105 / 105 / 0 |
+| Occurrences of `poisoned=1` | 0 | 0 |
+| SpringBoard / backboardd crash markers | 0 / 0 | 0 / 0 |
+| cameracaptured crash markers | 13 | 0 |
+| Dispatch failure messages | 12 | 0 |
+| Last `touchq` in / out / lost | 2 / 2 / 0 | 105 / 105 / 0 |
 
-يوجد فرق إطار واحد بين `show` و`ok` في M. لا نسجله كنجاح كامل، ولا نعرف هل تأخرت قراءة العداد أم حدث فقد. عينات `touchq` فترات منفردة، فلا نجمعها كعدد لمس الجلسة. سجّلت N ذروة طابور 2805 ميكروثانية في العينة الأخيرة، ولا تشمل انتظار التطبيق والرسم.
+M has a one-frame difference between `show` and `ok`. We cannot distinguish a delayed counter update from a lost frame. Each `touchq` sample covers a separate interval. The last N sample recorded a queue peak of 2,805 microseconds, excluding the time spent waiting for the application and renderer.
 
-## الدفعات البطيئة التي وردت في السجل
+## Slow command buffers reported in the log
 
-| العملية | M، أطول مدة مُبلّغ عنها | N، أطول مدة مُبلّغ عنها |
+| Process | Longest reported in M | Longest reported in N |
 |---|---:|---:|
 | backboardd | 108,493 ms | 7,385 ms |
 | iconservicesagent | 61,157 ms | 71,456 ms |
-| SpringBoard | 12,361 ms | لم تُسجّل دفعة بطيئة |
+| SpringBoard | 12,361 ms | No slow buffer reported |
 
-في كل نسخة سجل IconServices دفعة فيها عمليتا رسم فقط، وانتظار السياق المطبوع صفر. تضمنت N أيضًا دفعة ١٧ عملية في 17,330 ms. عداد المدة في `metal_driver.m` يغطي العمل على المضيف وانتظار الاكتمال والنسخ الراجع. لا يصح وصفه بزمن تنفيذ GPU خالص، أو حساب متوسط كل الإطارات من الدفعات البطيئة وحدها.
+In both runs IconServices logged a two-draw command buffer with zero reported context wait. N also logged 17 draws in 17,330 ms. The duration in `metal_driver.m` includes host work, completion waits and writeback. It cannot isolate GPU execution time. Slow-buffer reports alone cannot establish an average frame time.
 
-## إعادة استخراج القياسات
+## Reproduce the measurements
 
-يتطلب Python 3. لا يتصل البرنامج بالتابلت أو بالشبكة. شغّله من جذر المستودع على نسخة محلية من ملف واحد.
+Use Python 3 from the repository root with a local copy of each capture. The tools work offline and do not access the tablet.
 
 ```sh
 python tools/snapshot.py before-n.raw
@@ -59,6 +59,6 @@ python tools/snapshot.py live-12.raw
 python tools/chart.py
 ```
 
-قارن `sha256` في الناتج بالسجل المقابل قبل مقارنة العدادات. بيانات `build` من ملف بناء مستقل. يستبعد المستخرج ملحق `--- kept lines` المكرر، ويقرأ آخر سطر لكل عداد ويحصي ظهور الرسائل في الجزء المتاح فقط. لا تساوي الرسائل دائمًا عدد العمليات الفريدة. البيانات المفقودة تظل فارغة. أداة الرسم تقرأ CSV المرفق وتعيد إنشاء الشكل.
+Match the output `sha256` against the corresponding record before comparing counters. The `build` section comes from a separate manifest. The extractor excludes the duplicate `--- kept lines` appendix, reads the last line for each counter and counts message occurrences in the available text. Several messages may refer to one process. Missing fields stay empty. The chart tool rebuilds the figure from the published CSV.
 
-[التالي ← شروط التحقق](validation.md)
+[Next → Validation criteria](validation.md)

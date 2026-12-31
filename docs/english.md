@@ -1,4 +1,4 @@
-[Arabic dashboard](../README.md) / English
+[Home](../README.md) / English
 
 # HakiOS on the Samsung Galaxy Tab A7
 

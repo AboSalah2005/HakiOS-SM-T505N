@@ -1,8 +1,8 @@
-[الرئيسية](../README.md) / ١
+[Home](../README.md) / 01
 
-# من شاشة رمادية إلى واجهة حقيقية
+# From a gray panel to the Home Screen
 
-أهم فرق في هذا المشروع هو الفرق بين تشغيل عملية، ورسم صورة في الذاكرة، وظهور الصورة على اللوحة، واستجابة التطبيق للمستخدم. تحقق كل مستوى في وقت مختلف.
+Four milestones occurred at different times. A process started, an image appeared in memory, the physical panel displayed it, and an application responded to input. Each required its own evidence.
 
 ```mermaid
 flowchart TD
@@ -21,44 +21,46 @@ flowchart TD
  L["Touch → HID"] --> H
 ```
 
-الخريطة تبين الاعتماد الوظيفي. بعض الخدمات تبدأ بالتوازي. السهم لا يحدد ترتيبًا زمنيًا دقيقًا لكل عملية.
+The arrows show functional dependencies. Several services can start concurrently, so the diagram gives only a partial ordering.
 
-## ١ · قبل الوصول إلى XNU
+## 1 · Before XNU starts
 
-كان Windows يتعرف على `xnuloader` حتى عندما يفشل طلب `getvar board` بمهلة 121. في الجلسة السليمة عاد `board: gta4l` ثم `result: idle`. حددنا ثلاث نقاط تحقق منفصلة هي ظهور USB، واستجابة المحمّل، وتأكيد تشغيل الحمولة. ظهور PASS في Odin يثبت انتهاء عملية الكتابة التي نفذها، ولا يكفي للحكم على تشغيل النواة.
+Windows could enumerate `xnuloader` even when `getvar board` timed out with error 121. A healthy session returned `board: gta4l` followed by `result: idle`. We therefore checked USB enumeration, loader responsiveness and payload execution separately. Odin's PASS confirms that Odin completed its write operation. Kernel startup requires a separate check.
 
-المحمّل المقيم في BOOT يختلف عن محتويات تجربة XNUP. اختُبرت تعديلات للمحمّل عبر Odin في مراحل سابقة. تجارب M وN الأخيرة غيّرت حمولة الذاكرة فقط. لا تعني عبارة RAM أن كامل تاريخ المشروع جرى من دون كتابة تخزين.
+The loader installed in BOOT is distinct from the experimental XNUP payload. Earlier trials used Odin for loader updates. The recent M and N tests changed only the in-memory payload. The project has made persistent writes in earlier phases.
 
-## ٢ · الشاشة وتعدد الأنوية
+## 2 · Display and multiprocessing
 
-ظهر شعار Samsung بصورة طبيعية ثم أصبحت الشاشة رمادية. في جلسة أخرى كان شعار Apple في ذاكرة العرض بينما اللوحة رمادية، حتى مع قراءة حالة لوحة `0x9C`. بعد تشغيل مسار إرسال الإطار أكد المستخدم النص ثم الشعار فعليًا. لهذا نطلب دليلًا بصريًا مستقلًا عن لقطة الذاكرة.
+The Samsung logo appeared normally before the panel turned gray. In another session, display memory contained an Apple logo while the panel remained gray, even with panel status `0x9C`. Once the frame transfer path was active, the user confirmed visible text and then the logo. That discrepancy is why the test procedure includes an independent observation of the panel.
 
-تجارب SMP7 وصلت إلى الواجهة بسبع أنوية. عدد الأنوية التي يقلع بها النظام لا يحدد عدد الأنوية المشغولة، ولا تردد كل مجموعة. يشرح [تحليل الأداء](performance.md) حالة انشغال مرتفع مع تردد منخفض.
+SMP7 reached the UI with seven cores online. The online count tells us neither how busy each core was nor the clock speed of each cluster. The [performance analysis](performance.md) documents high load at a low clock speed.
 
-## ٣ · تجهيز نظام الملفات وبدء التطبيقات
+## 3 · Filesystems and application startup
 
-يحتاج الإقلاع إلى مسارات النظام ومحتوى Cryptex وبيانات قابلة للكتابة. إعادة تحضير `/private/var` في تجارب RAM تجعل إعادة بناء بيانات الخدمات تكلفة محتملة في كل إقلاع. ورد فحص نحو ٢٥٥ مجلد تطبيق في السجلات المبكرة. لم تثبت كفاية اختصار القائمة إلى ٣١ تطبيقًا، ولا يكفي تكرار رسائل التهيئة لإثبات أن PID 1 أعاد تجهيز القسم مرتين.
+Boot depends on system paths, Cryptex content and writable data. Recreating `/private/var` during RAM boots can force services to rebuild their databases. Early reports described a scan of roughly 255 application directories. We have no evidence that reducing the set to 31 would preserve every dependency. Repeated initialization messages alone cannot establish that PID 1 prepared the volume twice.
 
-**عينة Power-Glyph في ١٥ ديسمبر** [مصدر H1](sources.md). الأوقات تقريبية بدقة عشر ثوانٍ في هذه التجربة وحدها.
+### December 15 Power-Glyph run
 
-| التوقيت من بدء النواة | الحدث | ماذا يثبت؟ |
-|---:|---|---|
-| السطر 514 | استعادة 10,046,159 بايت في خمسة ملفات LaunchServices | وجود الملفات |
-| ≈ 221 ث | اكتمال الإقلاع المبكر | انتقال النظام للمرحلة التالية |
-| ≈ 271 ث | بدء SpringBoard | إنشاء العملية |
-| ≈ 461 ث | خروج chronod بإشارة 6 | فشل خدمة منفصلة |
-| ≈ 601 و691 ث | خيط في lsd داخل طلب XPC متزامن | انتظار ذلك الخيط في توقيتين |
-| ≈ 781 ث | خيط آخر يعيد ربط قاعدة البيانات | استمرار نشاط الخدمة |
-| ≈ 791 ث | SpringBoard يفتح IOSurface | فتح مورد رسومي |
-| ≈ 871 ث | خيط lsd يشفّر ردًا | لم يثبت تسليم الرد إلى SpringBoard |
+[Source H1](sources.md). Times are approximate to ten seconds and apply to this run only.
 
-استعادة القاعدة لا تقيس زمن أول استعلام ناجح. لا نستخدم هذه العينة لتقدير زمن الإقلاع الحالي. لاحقًا وصل الجهاز إلى القفل وفتح الإعدادات، وهو دليل أقوى على تقدم الواجهة.
+| Time from kernel start | Event | Evidence |
+|---|---|---|
+| Log line 514 | Restored 10,046,159 bytes across five LaunchServices files | Files present |
+| ≈ 221 s | Early boot completed | System advanced to the next stage |
+| ≈ 271 s | SpringBoard started | Process created |
+| ≈ 461 s | chronod exited on signal 6 | A separate service failed |
+| ≈ 601 and 691 s | One lsd thread sampled in synchronous XPC | That thread was waiting at both observations |
+| ≈ 781 s | Another thread remapped the database | The service was still active |
+| ≈ 791 s | SpringBoard opened IOSurface | A graphics resource was opened |
+| ≈ 871 s | An lsd thread encoded a reply | Delivery to SpringBoard remains unconfirmed |
 
-## ٤ · تغير موضع الأعطال
+Restoring a database does not reveal when the first client query succeeded. This run cannot predict current boot time. Later sessions reached the Lock Screen and opened Settings.
 
-- **Power-Glyph وFP16** ظهرت أخطاء خدمة الطاقة وانهيارات رسم منفصلة. حُددت تعليمة اختيار بنصف الدقة في IconServices من أربعة معرّفات عمليات. التفاصيل في [الأداء](performance.md).
-- **R4 إلى R20** انتقلت التجارب إلى اللمس والتخزين وسياسات الأداء. لقطة R15 تعرض سطح المكتب ولقطة R19MC تعرض الإعدادات. تجارب الشحن لم تثبت استمرار شحن البطارية تحت الحمل.
-- **R23 إلى R30** انتقل العمل إلى تسليم الطاقة والساعة وذاكرة Adreno بين المحمّل والنواة، ثم اختبار أوامر لها إشارة اكتمال. أسماء التجارب لا تثبت نجاح كل مرحلة على حدة.
-- **R31 ومسار Metal** فُصل عرض شرائط ثابتة عبر GPU عن رسم التطبيقات من خلال خدمة عامة. فشل أول عمل مركب، ثم اختفى خطأ الترجمة في سجل M. بقيت مشكلة محتوى الأيقونات والتأخير. [التسلسل التفصيلي](graphics.md).
+## 4 · How the failure changed
 
-[التالي ← تحليل أول أمر GPU](graphics.md)
+- **Power-Glyph and FP16.** Power service errors and rendering crashes appeared separately. Four IconServices processes faulted at the same half-precision selection instruction. See [instruction emulation](performance.md).
+- **R4 through R20.** Work shifted to touch, storage and CPU policy. The R15 capture shows the Home Screen. R19MC shows Settings. Charging tests did not establish sustained charging under load.
+- **R23 through R30.** Work focused on handing Adreno power, clocks and memory from the loader to the kernel, then testing commands with completion fences. Build names alone cannot establish that every stage worked.
+- **R31 and Metal.** We distinguished fixed strip jobs from application rendering through a general GPU service. The first complex workload failed. The translation fault disappeared in the M capture, while icon corruption and input lag remained.
+
+[Next → The first stalled GPU command](graphics.md)

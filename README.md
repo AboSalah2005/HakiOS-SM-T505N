@@ -1,50 +1,52 @@
-![HakiOS • Galaxy Tab A7 • SM-T505N](assets/header.svg)
+![HakiOS on the Samsung Galaxy Tab A7](assets/header.svg)
 
-# HakiOS على Samsung Galaxy Tab A7
+# HakiOS on the Samsung Galaxy Tab A7
 
-**وصلنا للشاشة الرئيسية وفتحنا الإعدادات على التابلت الفعلي.** التمرير ما زال يتأخر، وبعض الأيقونات تظهر ناقصة. آخر تجربة موثّقة هي **R31N** من الذاكرة. آخر تأكيد بصري للشاشة الرئيسية في سلسلة اختبارات Metal هنا يخص **R31M**.
+**The SM-T505N boots to the Home Screen and can open Settings.** Scrolling still stalls, and some icons render incorrectly. R31M is the latest Metal build with a visually confirmed Home Screen. R31N ran from RAM, but USB capture ended before we could verify its icons or responsiveness.
 
-[English overview](docs/english.md) · [رحلة التطوير](docs/history.md) · [مسار الرسم](docs/graphics.md) · [تحليل الأداء](docs/performance.md) · [القياسات](docs/results.md) · [الاختبار القادم](docs/validation.md)
+[Project overview](docs/english.md) · [Boot history](docs/history.md) · [Graphics](docs/graphics.md) · [Performance](docs/performance.md) · [Results](docs/results.md) · [Next tests](docs/validation.md)
 
-> سجل هندسي لتجارب جهاز واحد حتى ٢٦ ديسمبر ٢٠٢٦ وفق ساعة جهاز الاختبار. المستودع للتوثيق، ولا يحتوي على نظام Apple أو حزم تفليش أو نسخة احتياطية للجهاز.
+> Engineering notes from one physical device, through December 26, 2026, according to the test host clock. This repository contains documentation, selected measurements and analysis tools. It distributes no Apple OS images, flashing packages or device backups.
 
-## شكل النظام أثناء التجارب
+## What the tablet displayed
 
-| شاشة القفل · R15 | الشاشة الرئيسية · R15 | الإعدادات · R19MC |
+| Lock Screen · R15 | Home Screen · R15 | Settings · R19MC |
 |:---:|:---:|:---:|
-| <img src="assets/lock.png" width="205" alt="شاشة القفل والساعة"> | <img src="assets/home.png" width="205" alt="أيقونتا الساعة والإعدادات في تجربة مبكرة"> | <img src="assets/settings.png" width="205" alt="قائمة الإعدادات"> |
+| <img src="assets/lock.png" width="205" alt="Lock Screen showing the time"> | <img src="assets/home.png" width="205" alt="Early Home Screen with Clock and Settings"> | <img src="assets/settings.png" width="205" alt="Settings list"> |
 
-اللقطات الثلاث من ذاكرة العرض في تجارب سابقة. الصورة التالية بكاميرا خارجية من جلسة R31M. لاحظ أن عقارب الساعة ظاهرة، وأجزاء من التدريج مفقودة، وأن مكان ترس الإعدادات مربع فاتح. الاسم والإطار الخارجي مرسومان. في لقطة R15 يظهر نقص في محتوى Settings أيضًا، لذلك نحتاج مقارنة نفس موارد الرسم قبل نسبة التشوّه لتعديل حديث.
+The three captures above came from display memory in earlier runs. The photograph below shows the physical panel during R31M. The Clock hands are visible, but parts of the dial are missing. A light square replaces the Settings gear. The labels and rounded outlines remain intact.
 
-<p align="center"><img src="assets/icons.png" width="570" alt="صورة التابلت الفعلية في R31M وتفاصيل الأيقونات الناقصة"></p>
+<p align="center"><img src="assets/icons.png" width="570" alt="R31M on the tablet with a fragmented Clock dial and missing Settings gear"></p>
 
-## أين وصلنا؟
+The R15 capture also shows missing Settings artwork. Comparing the same assets at each rendering stage will help establish where the damage first appears.
 
-| الجزء | أقوى دليل لدينا | ما نحتاج إثباته |
+## Current status
+
+| Subsystem | Evidence | Open question |
 |---|---|---|
-| الإقلاع | XNU وسبع أنوية، ثم SpringBoard على العتاد | تكرار الإقلاع بنفس الزمن والحالة |
-| الشاشة | ظهور الشعار والقفل والأيقونات فعليًا | سلامة كل الطبقات أثناء الحركة |
-| اللمس | آخر عينة R31N سجّلت دخول وخروج ١٠٥ أحداث بلا فقد | الزمن بين اللمس وأول حركة مرئية |
-| Adreno 610 | فتح خدمة GPU وتحميل FD610 وتجاوز عطل أول أمر بعد تصحيح GMEM | صحة كل أوامر الرسم والحساب وتكلفتها |
-| التخزين | مساحة متاحة في العينتين الأخيرتين بعد امتلاء مثبت في جلسة أقدم | بقاء بيانات المستخدم بعد إعادة التشغيل |
-| الطاقة | توجد قراءات جهد وتيار وتجارب انطفاء سابقة | الشحن المستمر تحت حمل الواجهة |
-| الاستخدام اليومي | أمكن فتح Settings وتمرير القائمة في بعض النسخ | استجابة مستقرة بلا تجمد أو رموز ناقصة |
+| Boot | XNU brought seven cores online and SpringBoard reached the physical display | Can we reproduce the same startup time and state? |
+| Display | The user saw the logo, Lock Screen and icons | Do all layers remain correct during motion? |
+| Touch | The last R31N sample recorded 105 events in, 105 out and none lost | How long until the first visible response? |
+| Adreno 610 | Clients opened the GPU service, loaded FD610 and passed the first stalled workload after the GMEM correction | Which render and compute operations remain slow or incorrect? |
+| Storage | Both recent captures showed free space after an earlier full volume | Does user data survive a reboot? |
+| Power | Voltage and current samples are available. The tablet previously shut down during testing | Can the battery sustain a charge under UI load? |
+| Daily use | Settings opened and scrolled in several builds | Can it respond consistently without freezes or missing artwork? |
 
-## قراءة سريعة للنتائج
+## Early presentation counts
 
-![مقارنة عداد الإطارات التراكمي لأول ١٢ عينة](assets/frames.svg)
+![Cumulative frames shown during the first 12 samples](assets/frames.svg)
 
-يمثل كل موضع قراءة من المحمّل بفاصل نحو ١٥ ثانية. العداد تراكمي. قد يتوقف مع شاشة ساكنة أو أثناء انشغال النظام. لا يقيس الرسم زمن وصول اللمس. [الأرقام الأصلية للمخطط](evidence/paired.csv) · [شرح اختلاف مدة التجربتين](docs/results.md)
+Each sample is roughly 15 seconds apart. The counter can plateau while the screen is static or the system is busy. Measuring input lag requires tracking a gesture through to visible movement. [Chart data](evidence/paired.csv) · [Why the observation windows differ](docs/results.md)
 
-**القرار الحالي** نحتفظ بتصحيح عنوان GMEM، ونختبر صحة رسم الأيقونات وزمن الاستجابة قبل اعتماد أي نسخة دائمة. لا توجد نتيجة تبرر تفليش R31N حتى الآن.
+**Current decision** — Keep the GMEM address correction. Verify icon rendering and interaction latency before adopting another persistent build. The available evidence does not justify flashing R31N.
 
-## دليل القراءة
+## Reading guide
 
-1. [من شاشة رمادية إلى واجهة حقيقية](docs/history.md) يشرح ما تغيّر في المحمّل والنواة والخدمات عبر المراحل.
-2. [من طبقات الواجهة إلى لوحة العرض](docs/graphics.md) يتتبّع أول أمر فاشل وكيف تغيّرت النتيجة.
-3. [لماذا يتأخر التمرير؟](docs/performance.md) يفصل المعالج والتخزين والطاقة ومحاكاة التعليمات.
-4. [دفتر التجارب](docs/results.md) يربط النتائج بالبصمات وفترات القياس.
-5. [خطة التحقق والرجوع](docs/validation.md) تحدد اختبارًا قابلًا للمقارنة وشروط قبول النسخة.
-6. [مصادر الأدلة](docs/sources.md) يوضح أين نجد كل نتيجة وكيف نعيد استخراجها محليًا.
+1. [From a gray panel to the Home Screen](docs/history.md) follows the loader, XNU, system services and display.
+2. [The Adreno 610 rendering path](docs/graphics.md) traces the first stalled command and the effect of correcting the GMEM base.
+3. [Why scrolling stalls](docs/performance.md) examines CPU frequency, instruction emulation, storage and charging.
+4. [Experiment log](docs/results.md) connects each measurement to its observation window and build hashes.
+5. [Validation and rollback](docs/validation.md) defines the next controlled test and acceptance criteria.
+6. [Evidence index](docs/sources.md) identifies the source captures and explains how to verify them locally.
 
-مشروع تجريبي مستقل. أسماء Apple وSamsung وQualcomm وعلاماتها تخص أصحابها.
+Independent experimental project. Apple, Samsung and Qualcomm trademarks belong to their respective owners.

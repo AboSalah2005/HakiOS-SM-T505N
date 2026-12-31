@@ -1,8 +1,8 @@
-[الرئيسية](../README.md) / ٣
+[Home](../README.md) / 03
 
-# لماذا يمكن أن تعرض الشاشة إطارات بينما التمرير متجمّد؟
+# Why scrolling can freeze while frames keep arriving
 
-تنتقل الحركة عبر أكثر من طابور. تخبرنا عينة اللمس بزمن جزء صغير من المسار. إذا ظل خيط التطبيق مشغولًا، أو انتظر نسخة سطح، قد تتحرك ساعة أو خلفية بينما قائمة الإعدادات لا تتحرك.
+A gesture passes through several queues. The touch sample covers only the first part of that journey. While an application thread is busy or waiting for a surface copy, the clock or wallpaper can move independently of the Settings list.
 
 ```mermaid
 sequenceDiagram
@@ -12,51 +12,53 @@ sequenceDiagram
  participant C as Core Animation
  participant G as Metal / GPU
  participant P as Panel
- T->>B: event and timestamp
- B->>U: deliver
- U->>C: commit scroll offset
- C->>G: encode and submit
- G-->>C: fence and surface ready
- C->>P: present
+ T->>B: Event and timestamp
+ B->>U: Deliver
+ U->>C: Commit scroll offset
+ C->>G: Encode and submit
+ G-->>C: Fence and surface ready
+ C->>P: Present
 ```
 
-القياس المطلوب يبدأ عند أول حدث وينتهي عند أول إطار يتغيّر فيه موضع القائمة نفسها. لا نملك حتى الآن معرّفًا يربط كل النقاط السابقة في تسجيل واحد.
+The measurement should start with the first input event and end with the first frame where the list itself moves. We do not yet have a common identifier connecting every stage in one capture.
 
-## المعالج والجدولة
+## CPU frequency and scheduling
 
-| التسجيل | التردد والحمل | الدلالة |
+| Capture | Clock speed and load | Interpretation |
 |---|---|---|
-| `160802.raw` من R31F | الأنوية الصغيرة 300 MHz مع حمل 75–91%، والكبيرة 1,305.6 MHz، والجهد 3635 mV | تقييد فعلي في هذه الجلسة |
-| `161427.raw` | بقيت الصغيرة عند 300 MHz بجهد 3638 mV | تكرر السلوك في قراءة تالية |
-| `preswitch.raw` من جلسة ٢٢ ديسمبر | الصغيرة نحو 1.06–1.54 GHz عند نحو 3.82 V | ظل التمرير يتأخر أكثر من ثانيتين أو يتجمد |
+| R31F `160802.raw` | Small cores at 300 MHz under 75–91% load, big cores at 1,305.6 MHz, battery at 3,635 mV | A real limit in this session |
+| `161427.raw` | Small cores remained at 300 MHz at 3,638 mV | The behavior repeated |
+| December 22 `preswitch.raw` | Small cores around 1.06–1.54 GHz at about 3.82 V | Scrolling still lagged by over two seconds or froze |
 
-في نسخة الدراسة، مرّرت `cpufreq.c::gta_update()` إشارة رجوع عند جهد موجب أقل من 3650 mV. أعادت `policy.h::next_row()` صف التردد الأصلي قبل تقييم الحمل. هذه نتيجة خاصة بتلك النسخة والعينة. تغيير تردد الذروة وحده لا يضمن زمن استجابة معينًا. لا نعطّل حماية البطارية أو الحرارة في خطة القياس.
+In the build under review, `cpufreq.c::gta_update()` requested a fallback for a positive voltage below 3,650 mV. Then `policy.h::next_row()` returned the original frequency row before considering load. This finding applies to that build and sample. Peak clock speed alone cannot guarantee a latency target. Battery and thermal safeguards remain part of the test protocol.
 
-الرقم سبعة يصف الأنوية المتاحة. لإثبات التشبع نحتاج وقت CPU لكل خيط خلال فترة معروفة مع إزالة العينات المكررة، ووقت الانتظار قبل الجدولة. لا نجمع أسطر `cpu-ms` المكررة عشوائيًا.
+Seven is the number of cores available. Establishing saturation requires per-thread CPU time over a known interval, deduplicated samples and time spent waiting to run. Summing repeated `cpu-ms` lines would overcount usage.
 
-## محاكاة ARM64 وFP16
+## ARM64 and FP16 emulation
 
-في جلسة ٢٢ ديسمبر ارتفع عداد CAS التراكمي من 90,063,359 إلى 406,509,989. لا يساوي هذا عدد تعليمات في الثانية. نحتاج فرق عدّادين وفاصلًا زمنيًا واحدًا ومدة معالجة الاستثناء قبل إسناد نسبة استهلاك إليه. قد يشمل زمن المحاكاة دخول الاستثناء، فكّ التعليمة، تنفيذ دلالتها والعودة، إضافة إلى كلفة التنافس على نفس عنوان الذاكرة.
+In the December 22 session the cumulative compare-and-swap (CAS) counter rose from 90,063,359 to 406,509,989. Converting that change into a rate requires the elapsed time. Estimating CPU cost also requires measuring exception entry, decoding, execution, return and contention on the same memory address.
 
-في تجربة أقدم انهارت أربع عمليات `iconservicesagent` عند `PC=0x1b7c826cc`. بعد طرح `0x41a0000` تبيّن أن البايتات `20 4c e0 1e` تمثل `FCSEL H0,H1,H0,MI`. أضيف اختيار القيمة الخام وفق NZCV مع مراعاة تداخل سجل الوجهة مع المصدر. اختبارات المضيف غطّت 524,288 ترميزًا. هذا دليل على عطل تنفيذ سابق، ولا يثبت أن تشوّه اليوم له نفس السبب. [H1](sources.md)
+In an earlier run, four `iconservicesagent` processes faulted at `PC=0x1b7c826cc`. Subtracting the slide `0x41a0000` located the bytes `20 4c e0 1e`, which decode to `FCSEL H0,H1,H0,MI`. The implementation selected raw half-precision bits using NZCV while accounting for source and destination register overlap. Host tests covered 524,288 encodings. This establishes an earlier execution fault. The current icon corruption still needs a separate diagnosis. [Source H1](sources.md)
 
-## التخزين وضغط الذاكرة
+## Storage and memory pressure
 
-| الفترة | حجم /private/var بالبايت | المتاح | مرات فشل التخصيص |
+| Observation | /private/var capacity in bytes | Available bytes | Allocation failures |
 |---|---:|---:|---:|
-| R31F · ١٩ ديسمبر | 788,004,864 | 0 | 551,520 |
-| نفس الجلسة لاحقًا | 788,004,864 | 0 | 558,735 |
-| R31M · آخر قراءة | 855,113,728 | 426,098,688 | 0 |
-| R31N · آخر قراءة متاحة | 855,113,728 | 482,557,952 | 0 |
+| R31F · December 19 | 788,004,864 | 0 | 551,520 |
+| Later in the same session | 788,004,864 | 0 | 558,735 |
+| R31M · last capture | 855,113,728 | 426,098,688 | 0 |
+| R31N · last available capture | 855,113,728 | 482,557,952 | 0 |
 
-ظهور `Zero KB` في Settings سابقًا لا يعطي سعة شريحة التخزين. قياسات الجدول تخص المسار الذي يستعمله النظام في الجلسة. الفشل المتزايد في R31F يثبت وجود ضغط حقيقي وقتها. وجود مساحة حرة لاحقًا مع استمرار البطء يفصل العطل القديم عن عنق الزجاجة الحالي.
+The earlier `Zero KB` display in Settings cannot establish physical flash capacity. These measurements describe the mounted data path in each session. Rising failures confirmed active exhaustion in R31F. Later runs still exhibited delays with free space available.
 
-في M سجلنا 594,549 عملية ضغط و483,749 فك ضغط و1,092,149 إدخال صفحة. هذه أرقام تراكمية. لا نستخرج منها نسبة زمن CPU ولا نجزم بأن خدمة بعينها ملأت المساحة.
+M recorded 594,549 compressions, 483,749 decompressions and 1,092,149 page-ins. Cumulative counts alone cannot tell us how much CPU time these operations consumed or which service filled the volume.
 
-**الاستمرارية** سبق تركيب مساحة APFS محددة بحجم 8 GiB للكتابة في تجربة R4D، وفشلت أول كتابة مسجلة بطول 4096 بايت بخطأ EIO. وُجدت نسخة احتياطية موثّقة لحالة أقدم. بقاء محمّل في BOOT ونجاح تركيب نظام ملفات ونجاح حفظ بيانات بعد إعادة التشغيل ثلاث نتائج مستقلة. [S1](sources.md)
+**Persistence.** An R4D run mounted a bounded 8 GiB APFS volume read-write. Its first recorded 4,096-byte write failed with EIO. A verified backup exists for an earlier state. An installed BOOT loader, a successful mount and data surviving a reboot each require separate verification. [Source S1](sources.md)
 
-## الطاقة والاتصال
+## Power and connectivity
 
-ظهرت حالات عاد فيها التابلت إلى رمز الشحن أثناء اتصاله بالكمبيوتر. في جلسات مختلفة رُصدت مهلة USB 121، وفي آخر تجربة فقد برنامج القراءة مسار الجهاز بخطأ Windows 2. لا نعدّ انقطاع القياس انهيارًا إلا لو أكده سجل مستقل. إثبات الشحن يتطلب سلسلة قراءات مع معرفة اتجاه إشارة التيار وحالة الشاحن وتغير الشحنة تحت حمل ثابت. آخر قراءة N سجّلت `SOC unknown`، فلا نحول الجهد إلى نسبة مئوية.
+The tablet sometimes returned to the charging symbol while connected to a PC. Earlier sessions reported USB timeout 121. In the latest capture, the reader lost the device path with Windows error 2. A capture interruption alone cannot establish a crash.
 
-[التالي ← سجل النتائج](results.md)
+To verify charging under a constant UI workload, track the current sign convention, charger state and charge trend together. The last N sample reported `SOC unknown`. We cannot infer a reliable battery percentage from its voltage alone.
+
+[Next → Experiment log](results.md)

@@ -1,8 +1,8 @@
-[الرئيسية](../README.md) / ٢
+[Home](../README.md) / 02
 
-# كيف وصل رسم الواجهة إلى Adreno 610؟
+# How UI rendering reached Adreno 610
 
-في جلسة ٢٢ ديسمبر عرضت اللوحة ٣٤٥٤ إطارًا، بينما رصدنا `OSMesa` و`GPU submission 0` للسطح المبدّل. كان لدى المشروع أيضًا مسار خاص يرسل أعمالًا ثابتة للعتاد. نجاح هذا المسار لا يخبرنا هل شغّل SpringBoard برنامجه الرسومي من خلال Metal. [G1 وG2](sources.md)
+On December 22, the panel displayed 3,454 frames while the log reported `OSMesa` and `GPU submission 0` for the swapped surface. A private path could already submit fixed workloads to hardware. We still needed to establish whether SpringBoard could run its own shaders through Metal. [Sources G1 and G2](sources.md)
 
 ```mermaid
 flowchart LR
@@ -18,55 +18,55 @@ flowchart LR
  C -. "Fallback copy" .-> H
 ```
 
-الرسم يلخّص انتقال العمل والبيانات. قد يكون IOSurface مصدرًا أو هدفًا للعمل قبل اكتماله. علامة الاكتمال fence تتيح التأكد من نهاية أمر قبل استعمال نتيجته.
+This diagram follows work and data through the stack. An IOSurface may serve as an input or a render target before the work finishes. A fence lets the consumer check whether a command has completed before using its result.
 
-## العطل الذي أمكن عزله
+## Isolating the first stall
 
-| التجربة | ما تم تغييره أو رصده | النتيجة |
+| Trial | Change or observation | Outcome |
 |---|---|---|
-| UI3 | فتح العملاء خدمة HakiosGPU وتحميل FD610 | أول دفعة BackBoard علقت 10,940 مللي ثانية عند fence 2 |
-| UI4 | نقل تركيب خمسة ملفات metallib للقراءة فقط إلى PID 1 قبل launchd | نجح 42 فحصًا وبقي التعليق عند نفس الموضع |
-| تتبع التنفيذ | استبدال مسار قراءة كان يعيد بيانات غير مكتملة | ظهر الخطأ في بنك ترجمة عناوين GPU |
-| FaultAddr | التقاط عنوان الخطأ وسجل الحالة | `FSR=0x402` و`FAR=0x200` |
-| R31L | تتبع ربط موارد الرسم | بقي الخطأ من دون إثبات وجود مورد فارغ |
-| R31M | تغيير النواة وحدها لتوحيد عنوان GMEM | تجاوز أول عمل موضع التعليق، وظهرت الواجهة فعليًا |
-| R31N | تغيير ramdisk وحده لتجربة تعديلات Metal | 172 إطارًا قبل فقد USB، وسلامة الأيقونات غير مؤكدة |
+| UI3 | Clients opened HakiosGPU and loaded FD610 | First BackBoard batch stalled for 10,940 ms at fence 2 |
+| UI4 | PID 1 mounted five read-only metallibs before launchd | All 42 checks passed. The same command stalled |
+| Execution trace | Replaced an incomplete register readout | The GPU translation context reported a fault |
+| FaultAddr | Captured fault address and status | `FSR=0x402` and `FAR=0x200` |
+| R31L | Traced resource bindings | The fault persisted. No missing resource was established |
+| R31M | Changed only the kernel to align the GMEM base | The first workload passed the previous stall and the user saw the UI |
+| R31N | Changed only the RAM disk to test the Metal plugin | 172 frames before USB capture ended. Icon correctness remains unknown |
 
-### لماذا بدا كأنه نفاد RAM؟
+### Why the failure looked like RAM exhaustion
 
-بدأت حلقة الأوامر عند 61. أرسلت سبعة مخازن أوامر غير مباشرة، كل منها أربع كلمات. لذلك يقع الانتظار بعد هذه المخازن عند `61 + 7 × 4 = 89`. توقّف مؤشر القراءة عند 89 بينما نهاية الإرسال 95. لم تُكتب إشارة الاكتمال. وصول المؤشر إلى الانتظار لا يضمن اكتمال كل الأوامر الداخلية.
+The command ring started at 61. Seven indirect buffers used four words each, placing the wait at `61 + 7 × 4 = 89`. The read pointer stopped at 89 and the write pointer reached 95. The GPU never wrote the completion fence. Reaching the wait did not guarantee completion of all work inside those buffers.
 
-كشف التتبع `ib1=0x20488000` و`rem=6960`. أظهر بنك السياق حالة `0x402`، وبعد استبعاد بتات التحكم بالقناع `~0x600` بقي `0x2`. العنوان `0x200` خارج نطاق عناوين واجهة GPU الذي يبدأ قرب `0x20000000`.
+The trace showed `ib1=0x20488000` and `rem=6960`. The context bank reported `0x402`. Masking control bits with `~0x600` left `0x2`. The fault address `0x200` lies outside the UI GPU address range, which begins near `0x20000000`.
 
-عند تعليم الخدمة بأنها معطّلة `poisoned`، تعيد `gta4l_ui_address()` صفرًا. بعدها فشل استيراد IOSurface عبر الطلب 126 وتخصيص GEM عبر الطلب 66. وصل إلى التطبيق `0xe00002bd` حتى مع مخازن صغيرة جدًا. ترتيب الأحداث يفسّر كيف تحوّل عطل ترجمة العنوان إلى رسالة نقص ذاكرة. ضغط الذاكرة الفعلي له [أدلة مستقلة](performance.md).
+Once the service enters the `poisoned` state, `gta4l_ui_address()` returns zero. IOSurface import through method 126 and GEM allocation through method 66 subsequently failed. Applications received `0xe00002bd` even for tiny buffers. This sequence explains how an address translation fault surfaced as an allocation failure. There is [separate evidence of memory pressure](performance.md).
 
-### لماذا غيّرنا GMEM؟
+### Why we changed GMEM
 
-| نقطة الربط | ما توقعه كل طرف |
+| Code location | Role |
 |---|---|
-| `overlay/backend.h` | برمجة قاعدة GMEM في UCHE عند `0x100000` |
-| `ui_backend.h` | الاستعلام `MSM_PARAM_GMEM_BASE` برقم `0x06` كان يرجع صفرًا |
-| `msm_pipe.c:275` ثم `freedreno_screen.c:962` | قراءة العنوان وتخزينه في Mesa |
-| `fd6_gmem.cc:410` و`fd6_blitter.cc:1257` | استخدام القاعدة في قراءة الإطار ونسخ GMEM |
+| `overlay/backend.h` | Programs the UCHE GMEM base at `0x100000` |
+| `ui_backend.h` | Previously returned zero for `MSM_PARAM_GMEM_BASE`, query `0x06` |
+| `msm_pipe.c:275` and `freedreno_screen.c:962` | Query and store the base in Mesa |
+| `fd6_gmem.cc:410` and `fd6_blitter.cc:1257` | Use the base for framebuffer reads and GMEM blits |
 
-توحيد القيمة عند `0x100000` هو التغيير المعزول في M مقارنة بـL. لم نُعِد تعيين صفحة الصفر. اختفى توقّف العمل الأول في الفترة المسجّلة. لم نعزل التعليمة المفردة التي ولّدت العنوان المنخفض، ولا نستنتج من النجاح صحة جميع برامج الرسم.
+The isolated change from L to M aligned the reported base at `0x100000`. Page zero remained unmapped. The first workload passed the previous stall during capture. We have yet to isolate the individual instruction that formed the low address or verify every shader.
 
-## الأيقونات الناقصة
+## Missing icon artwork
 
-![صورة فعلية لحالة الأيقونات](../assets/icons.png)
+![Physical display showing the missing Settings gear and broken Clock dial](../assets/icons.png)
 
-يمكن فصل إطار الأيقونة واسمها عن محتواها. سجل IconServices في M يذكر سطحًا 128×64 وطلبًا 86×42. سمح التعريف بنسخة وسيطة عند تعذر الاستيراد المباشر. قد يضيف المخصّص حواف محاذاة، فلا يُعدّ اختلاف المقاس بمفرده دليل تمدد.
+The labels and rounded outlines survived while the inner artwork changed. In M, IconServices requested an 86×42 image on a 128×64 surface. The driver copied the content when direct import failed. Alignment padding could explain the size difference. The dimensions alone cannot establish stretching.
 
-في `icons-r31n/metal_driver.m` استهدفت تجربة N المواضع التالية.
+The N experiment changed the following parts of `icons-r31n/metal_driver.m`.
 
-| الدالة | التغيير | حدود ما يمكن استنتاجه |
+| Function or property | Change | Remaining limitation |
 |---|---|---|
-| `copyFromBuffer:offset:bytesPerRow:` | تحديث النسخة عبر `mesaBuffer` ثم حساب بصمة كامل النطاق المتاح بما فيه البايتات الأخيرة | فحص كامل قد يزيد كلفة CPU، وحدود صف البكسلات الأخير تحتاج اختبارًا مستقلًا |
-| `copyFromSurface:` | إعادة النقل إذا تغيّر عداد تعديل السطح حتى مع تطابق العينة | لا يزال حساب بصمة السطح يعتمد على عينات عند ثبات العداد |
-| `writeBackToSurface` في نهاية الدفعة | تفادي قراءة متتالية مكررة لنفس الهدف المفرد بعد انتهاء الرسم | لا يدمج هدفين مختلفين لهما ذاكرة مشتركة |
-| `maxTotalThreadsPerThreadgroup` | إعلان سقف محافظ 768 عند انخفاض قدرة البرنامج المترجم | لا يغيّر مجموعة ثابتة تطلب 1024 خيطًا |
-| `threadExecutionWidth` | اختيار أصغر عرض مدعوم من قناع العروض | يلزم اختبار برامج تعتمد على عرض محدد |
+| `copyFromBuffer:offset:bytesPerRow:` | Refresh the mirror through `mesaBuffer` and hash the entire available range including trailing bytes | Full hashing may cost CPU time. The final pixel row still needs an independent bounds test |
+| `copyFromSurface:` | Refresh on an IOSurface seed change even when sampled bytes match | The surface hash still samples when the seed stays constant |
+| `writeBackToSurface` at batch completion | Skip consecutive duplicate readbacks of the same single target after rendering | Distinct targets sharing storage remain separate |
+| `maxTotalThreadsPerThreadgroup` | Advertise a conservative ceiling of 768 subject to the compiled limit | A hard-coded request for 1,024 threads remains unchanged |
+| `threadExecutionWidth` | Select the smallest supported width from the width mask | Shaders depending on a specific width need testing |
 
-جُمعت تغييرات المستخدم هذه في تجربة واحدة. لا يمكن فصل أثر كل منها من نتائج N. توجد في M اثنتا عشرة رسالة رفض لمجموعات 1024 أمام حد 768 تخص BackBoard. لم يثبت أن هذه المجموعات رسمت الترس أو الساعة. يلزم فحص الصورة عند خروجها من IconServices ثم بعد التركيب لتعيين أول موضع يتغيّر فيه المحتوى.
+N grouped these changes, so its results cannot isolate their individual effects. M logged twelve BackBoard dispatch failures requesting 1,024 threads where the compiled shader allowed 768. We have no evidence tying those dispatches to the gear or clock dial. The next comparison should capture the same icon at the IconServices output and after composition to locate the first damaged stage.
 
-[التالي ← استهلاك الموارد](performance.md)
+[Next → Resource usage](performance.md)

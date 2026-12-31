@@ -1,40 +1,42 @@
-[الرئيسية](../README.md) / ٥
+[Home](../README.md) / 05
 
-# كيف نحكم على التجربة القادمة؟
+# Validation and rollback
 
-**المعيار العملي** فتح الإعدادات، تمرير قائمة تتبع الإصبع، العودة للرئيسية وإعادة الفتح بأيقونات سليمة. الشعار أو الوصول إلى عداد عرض مرتفع لا يكفي.
+**The usability test** is to open Settings, scroll a list that follows the finger, return home and reopen the app with intact icons. A logo or a high frame count alone cannot establish responsiveness.
 
-## أولًا · ثبّت ظروف المقارنة
+## 1 · Control the comparison
 
-- احتفظ بملفات M وN وبصماتها الأصلية خارج Git. تحقق من المحمّل ونسخة ABI وسطر الإقلاع والنواة قبل المقارنة. لا تغيّر تردد المعالج أو سطوع الشاشة بين جولتين.
-- سجّل حالة الشحن وحرارة الجهاز وتردد كل مجموعة ومساحة `/private/var`. استخدم نفس حالة قاعدة LaunchServices قدر الإمكان. ميّز الإقلاع البارد من إعادة استخدام ملفات مخزنة.
-- ابدأ من الذاكرة فقط. افصل زمن نقل الملف عن زمن بدء النواة. سجّل لحظة تأكيد المحمّل ثم أول launchd وأول استعلام LaunchServices مكتمل وبدء SpringBoard وأول إطار وظهور القفل والأيقونات.
-- احتفظ بملاحظة بصرية مستقلة. في تجربة GPU رفض المحمّل لقطة الشاشة، فالصورة الخارجية مهمة.
+- Keep the original M and N artifacts and their hashes outside Git. Verify the loader, ABI, command line and kernel before each comparison. Keep CPU policy and brightness constant across trials.
+- Record charge state, temperature, cluster frequencies and free space on `/private/var`. Match LaunchServices database state where possible. Separate cold starts from runs that reuse cached files.
+- Start with RAM tests only. Measure transfer time separately from kernel startup. Record loader acknowledgment, the first launchd message, the first completed LaunchServices query, SpringBoard startup, first frame, Lock Screen and icons.
+- Record the physical display independently. The loader rejected screenshots during GPU testing, making an external camera useful.
 
-## ثانيًا · حدّد موضع التشوّه
+## 2 · Locate the first damaged image
 
-| التجربة | ما نفحصه | القرار |
+| Test | What to inspect | How to interpret it |
 |---|---|---|
-| صورة مرجعية صغيرة | شبكة مربعات وعلامات في الزوايا وصف أخير مختلف | يحدد فقد طرف صف أو خطأ اتجاه |
-| حجم فعلي أصغر من الحجز | 86×42 داخل 128×64 مع حشو معروف | تأكد من عرض الصف بالبايت وحدود آخر بكسل |
-| تعديل جزئي | تغيير بايت بين نقاط العينة ورفع عداد السطح | تحقق من وصول التغيير إلى النسخة |
-| قبل التركيب وبعده | نفس أيقونة Settings من IconServices ثم SpringBoard ثم اللوحة | أصلح أول مرحلة تنتج صورة مختلفة |
-| حساب BackBoard | سجل اسم البرنامج وحجم المجموعة المطلوب والمسموح | اختبر طريقًا يحافظ على تزامن المجموعة قبل تغيير عدد الخيوط |
+| Small reference image | Grid with corner marks and a distinct final row | Identify orientation errors or truncated rows |
+| Image smaller than allocation | 86×42 inside 128×64 with known padding | Check byte stride and the last pixel boundary |
+| Partial update | Change one byte between sample locations and increment the surface seed | Verify that the mirror receives the update |
+| Before and after composition | The same Settings icon at IconServices output, SpringBoard and the physical panel | Fix the first stage that changes the content |
+| BackBoard compute | Shader name, requested group size and compiled limit | Verify synchronization semantics before changing thread counts |
 
-اختبر كل تغيير بمقارنة مع نفس المرجع. لا ندمج تغيير حساب العناوين مع إعادة تحجيم عامة قد تخفي التشوّه.
+Compare each change against the same reference. Keep address calculation changes separate from global scaling, which could hide corruption.
 
-## ثالثًا · قِس قابلية الاستخدام
+## 3 · Measure usability
 
-1. انتظر ظهور الأيقونات وثبات الشاشة. افتح الإعدادات مرة وسجل زمن أول فتح، ثم افصل الفتح الدافئ عن البارد.
-2. كرر عشر سحبات لأعلى وعشرًا لأسفل على نفس القائمة. سجل زمن الحدث والتسليم والـcommit وإرسال GPU والـfence والعرض. استخدم تصويرًا خارجيًا بمعدل معلوم لو تعذر الربط الداخلي.
-3. احسب الوسيط والمئين 95 وأسوأ تجمد. ضع عينات الإدخال المفقودة في عمود مستقل. قارن النسختين عند نفس مرحلة الاستخدام.
-4. افصل زمن ترجمة البرنامج الرسومي ونسخ السطح عن الانتظار على GPU. احسب معدلات CAS والضغط من فروق العدادات وفترات مؤكدة.
-5. راقب بعد الفتح لمدة تغطي على الأقل فترة أعطال M السابقة. سجّل ثبات PID وتكرار أخطاء dispatch وامتلاء التخزين وتغير حالة الطاقة.
+1. Wait for the icons to appear and the display to settle. Record the first Settings launch separately from subsequent warm launches.
+2. Perform ten upward swipes and ten downward swipes on the same list. Timestamp input, delivery, commit, GPU submission, fence completion and presentation. Use an external camera at a known frame rate if internal correlation is unavailable.
+3. Calculate the median, 95th percentile and longest freeze. Count dropped input separately. Compare the builds at the same interaction stage.
+4. Separate shader translation and surface copy time from GPU waits. Use counter differences over known intervals to estimate CAS and compression rates.
+5. Observe the system long enough to cover the period in which M previously showed errors. Track PID stability, dispatch failures, storage use and power state.
 
-**أهداف مقترحة للاختبار التالي** وصول المئين 95 لحركة القائمة إلى أقل من 100 ms، بلا توقف يتجاوز نصف ثانية في التسلسل المحدد، بلا فقد أحداث أو تشوهات مرئية أو إعادة تشغيل خدمة واجهة. هذه أهداف للمشروع، ولم تتحقق بقياسات منشورة حتى الآن.
+**Proposed targets** for the next test are a 95th percentile below 100 ms for touch-to-list movement, no pause over half a second during the sequence, no lost events, no visible corruption and no UI service restarts. Published measurements have yet to establish these targets.
 
-## حدود الرجوع
+## Rollback boundaries
 
-احتفظ بالجلسة النشطة إذا كان عليها عمل غير محفوظ. عند انقطاع USB سجّل آخر توقيت متاح واعتبر الباقي مجهولًا. بعد حفظ النتائج يمكن العودة إلى محمّل الجهاز واختيار حمولة M المحلية المطابقة لبصمتها من الذاكرة. M مرجع مقارنة فيه عيوب معروفة. إعادة تشغيل RAM تفقد الحالة المؤقتة، ولا تسترجع كتابة سابقة إلى BOOT أو USERDATA. لا توجد هنا وصفة تفليش أو استعادة قسم بيانات. لا تختبر الاستمرارية على نسخة البيانات الوحيدة.
+Preserve any session with unsaved work. If USB drops, record the last available timestamp and mark the remaining interval unknown. After saving the results, return to the device loader and select the local M payload from RAM after checking its hash. M is a comparison baseline with known defects.
 
-[مصادر القياسات](sources.md)
+Restarting a RAM session discards temporary state. It cannot reverse an earlier BOOT or USERDATA write. This document provides no partition flashing or restore procedure. Keep the only copy of user data out of persistence experiments.
+
+[Next → Evidence index](sources.md)
