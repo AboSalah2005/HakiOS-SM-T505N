@@ -1,0 +1,62 @@
+diff --git a/components/metal/src/metal_drv_test.m b/components/metal/src/metal_drv_test.m
+index 8d3c2d9..1117dae 100644
+--- a/components/metal/src/metal_drv_test.m
++++ b/components/metal/src/metal_drv_test.m
+@@ -7325,2 +7325,3 @@ main(int argc, char **argv)
+ 	const char *only = NULL;
++	bool probe_only = false;
+ 	bool as_bundle = false;
+@@ -7354,2 +7355,6 @@ main(int argc, char **argv)
+ 	}
++	if (argc > next && strcmp(argv[next], "--probe-only") == 0) {
++		probe_only = true;
++		next++;
++	}
+ 	if (argc > next && strcmp(argv[next], "--bundle") == 0) {
+@@ -7542,2 +7547,10 @@ main(int argc, char **argv)
+ 	       found != nil ? class_getName(object_getClass(found)) : "nil");
++	if (found != nil && probe_only) {
++		SEL mesa = sel_getUid("mesaDevice");
++		void *screen = [found respondsToSelector:mesa] ?
++		    ((void *(*)(id, SEL))objc_msgSend)(found, mesa) : NULL;
++		printf("drvtest: probe-only discovered Mesa screen %s\n",
++		       screen ? "READY" : "MISSING");
++		return screen ? 0 : 2;
++	}
+ 	if (found != nil) {
+@@ -7596,2 +7609,12 @@ main(int argc, char **argv)
+ 	}
++	/* The host kernel may have the Metal bundle but no published GPU service.
++	 * This probe reports that boundary without using the 16.5-only unslid
++	 * MTLAddDevice address below, which is unsafe on a 24B119 shared cache. */
++	if (probe_only) {
++		SEL mesa = sel_getUid("mesaDevice");
++		void *screen = [dev respondsToSelector:mesa] ?
++		    ((void *(*)(id, SEL))objc_msgSend)(dev, mesa) : NULL;
++		printf("drvtest: probe-only Mesa screen %s\n", screen ? "READY" : "MISSING");
++		return screen ? 0 : 2;
++	}
+ 
+diff --git a/components/metal/tools/mk-mesa26-linux.sh b/components/metal/tools/mk-mesa26-linux.sh
+index b6fb1da..a844739 100755
+--- a/components/metal/tools/mk-mesa26-linux.sh
++++ b/components/metal/tools/mk-mesa26-linux.sh
+@@ -23,3 +23,3 @@ SHA256=794b3d1729075dae7ebd47c7283b7ca0cdb5dec668f7f11cc0a5d82f6138a0a5
+ ROOT=$(cd "$(dirname "$0")/.." && pwd)
+-B=$ROOT/build/mesa26-linux
++B=${HAKIOS_MESA_BUILD:-$ROOT/build/mesa26-linux}
+ LLVM=${LLVM:-/usr/lib/llvm-20/bin}
+@@ -53,5 +53,8 @@ cp -r "$ROOT/tools/mesa/darwin-drm" mesa-$VERSION/src/darwin-drm
+ cp -r "$ROOT/tools/mesa/air" mesa-$VERSION/src/compiler/air
++# DrvFs can report copied files ahead of WSL's clock. Meson rejects future
++# source timestamps, so normalize only these disposable build-tree copies.
++find mesa-$VERSION/src/darwin-drm mesa-$VERSION/src/compiler/air -type f -exec touch -d '5 minutes ago' {} +
+ if [ ! -x venv/bin/python3 ]; then
+ 	python3 -m venv venv
+-	venv/bin/pip -q install meson mako pyyaml packaging
++	venv/bin/pip -q install meson mako pyyaml packaging ninja
+ fi
+@@ -85,2 +88,3 @@ needs_exe_wrapper = true
+ INI
++touch -d '5 minutes ago' cross.ini
+ [ -f build/build.ninja ] || meson setup build mesa-$VERSION --cross-file cross.ini --wrap-mode=nofallback \

@@ -1,0 +1,41 @@
+{
+  "base": "fb1a340b0f41069e7bdeb269ef468c28fdc310a50e2bb26928d43d063b6e7f62",
+  "result": "36626171a4e4f2074e2c4424836a968ad49eaf93dba789f56a9a9c299de54fa6",
+  "edits": [
+    [
+      209,
+      210,
+      [
+        "@@ -80,6 +80,21 @@ iokit/Kernel/IOSubMemoryDescriptor.cpp\t\t\toptional iokitcpp\n"
+      ]
+    ],
+    [
+      223,
+      223,
+      [
+        "+iokit/Kernel/MiniAMFI.cpp\t\t\t\toptional iokitcpp\n"
+      ]
+    ],
+    [
+      230,
+      231,
+      [
+        "@@ -111,8 +126,10 @@ iokit/Tests/TestServices/TestIODeviceMemoryRosetta.cpp optional iokitcpp\n"
+      ]
+    ],
+    [
+      243,
+      243,
+      [
+        "diff --git a/iokit/conf/files.arm64 b/iokit/conf/files.arm64\n",
+        "--- a/iokit/conf/files.arm64\n",
+        "+++ b/iokit/conf/files.arm64\n",
+        "@@ -6,3 +6,4 @@ iokit/Kernel/IOPMrootDomain.cpp    \t\t\t\t\toptional iokitcpp\n",
+        " # SMP\n",
+        " iokit/Kernel/arm/AppleARMSMP.cpp    \t\t\t\t\toptional iokitcpp\n",
+        " \n",
+        "+iokit/Kernel/arm/HakiOSWatchdog.cpp\t\t\t\t\toptional iokitcpp\n"
+      ]
+    ]
+  ]
+}

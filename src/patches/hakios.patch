@@ -1,0 +1,3323 @@
+diff --git a/arch/arm64/boot/mkboot.py b/arch/arm64/boot/mkboot.py
+index 7cad04a..1efb40c 100755
+--- a/arch/arm64/boot/mkboot.py
++++ b/arch/arm64/boot/mkboot.py
+@@ -36,4 +36,4 @@ PAYLOAD_MAGIC = b'XNUP'
+ PAYLOAD_MAX = 0x04000000         # what the payload reservation of the UEFI's memory map holds (loader.c PAYLOAD_MAX_SIZE)
+-# Android's boot image, version 0 to 2 (system/tools/mkbootimg): the addresses mkbootimg gives by default.
+-# The bootloaders that start these UEFIs take the kernel from its place in the file and ignore them.
++# Android boot image defaults for the generic fastboot path. Samsung ABL devices
++# can override these from their board's uefi {} description.
+ BASE, KERNEL_OFFSET, RAMDISK_OFFSET, TAGS_OFFSET, DTB_OFFSET = 0x10000000, 0x00008000, 0x01000000, 0x00000100, 0x01f00000
+@@ -57,6 +57,14 @@ def uefi_board(name):
+ 
+-def boot_image(kernel, header_version):
++def boot_image(kernel, uefi):
+     """An Android boot image, version 0, 1 or 2, of a kernel and the placeholder ramdisk."""
++    header_version = uefi.get('header_version', 1)
+     if header_version not in (0, 1, 2):
+         raise SystemExit(f'mkboot.py: boot image header version {header_version}: only 0, 1 and 2 are made here')
++    page_size = uefi.get('page_size', PAGE)
++    base = uefi.get('android_base', BASE)
++    kernel_offset = uefi.get('kernel_offset', KERNEL_OFFSET)
++    ramdisk_offset = uefi.get('ramdisk_offset', RAMDISK_OFFSET)
++    tags_offset = uefi.get('tags_offset', TAGS_OFFSET)
++    if page_size <= 0 or page_size & (page_size - 1):
++        raise SystemExit(f'mkboot.py: invalid Android boot page size {page_size}')
+     sha = hashlib.sha1()
+@@ -69,5 +77,5 @@ def boot_image(kernel, header_version):
+         sha.update(struct.pack('<I', 0))                  # DTB
+-    header = struct.pack('<8s10I16s512s32s1024s', b'ANDROID!', len(kernel), BASE + KERNEL_OFFSET,
+-                         len(RAMDISK), BASE + RAMDISK_OFFSET, 0, 0, BASE + TAGS_OFFSET,
+-                         PAGE, header_version, 0, b'', b'', sha.digest(), b'')
++    header = struct.pack('<8s10I16s512s32s1024s', b'ANDROID!', len(kernel), base + kernel_offset,
++                         len(RAMDISK), base + ramdisk_offset, 0, 0, base + tags_offset,
++                         page_size, header_version, 0, b'', b'', sha.digest(), b'')
+     if header_version >= 1:
+@@ -76,6 +84,6 @@ def boot_image(kernel, header_version):
+     if header_version >= 2:
+-        header += struct.pack('<IQ', 0, BASE + DTB_OFFSET)
++        header += struct.pack('<IQ', 0, base + DTB_OFFSET)
+ 
+     def page(data):
+-        return data + b'\0' * (-len(data) % PAGE)
++        return data + b'\0' * (-len(data) % page_size)
+     return page(header) + page(kernel) + page(RAMDISK)
+@@ -93,5 +101,8 @@ def pack(shim, image, dtb, payload, uefi):
+     at, size = struct.unpack_from('<QQ', shim, 8)
+-    if (at, size) != (uefi['fd_base'], uefi['fd_size']):
++    # image_size includes the shim itself and the FD it copies. BootShim.S sets
++    # it to FD_SIZE + (_Payload - _Head), which is len(shim) + fd_size here.
++    expected_size = len(shim) + uefi['fd_size']
++    if (at, size) != (uefi['fd_base'], expected_size):
+         raise SystemExit(f'mkboot.py: the shim puts the UEFI at {at:#x}, {size:#x} bytes; uefi {{ }} says '
+-                         f'{uefi["fd_base"]:#x}, {uefi["fd_size"]:#x}')
++                         f'{uefi["fd_base"]:#x}, {expected_size:#x} (shim + FD)')
+     if payload and payload[:4] != PAYLOAD_MAGIC:
+@@ -103,3 +114,3 @@ def pack(shim, image, dtb, payload, uefi):
+     blob += b'\0' * (-len(blob) % 16)
+-    return boot_image(gzip.compress(blob, 6, mtime=0) + dtb, uefi.get('header_version', 1))
++    return boot_image(gzip.compress(blob, 6, mtime=0) + dtb, uefi)
+ 
+diff --git a/arch/arm64/boot/mkpayload.py b/arch/arm64/boot/mkpayload.py
+index 9afa17e..dd64d5e 100755
+--- a/arch/arm64/boot/mkpayload.py
++++ b/arch/arm64/boot/mkpayload.py
+@@ -9,2 +9,5 @@ Build the "XNUP" payload consumed by the boot shim and the XNU loader.
+ usage: mkpayload.py -o payload.bin name=file [name=file ...] [--cmdline "..."]
++
++The optional entry resident=FILE is copied by the loader into its reserved root-image address (/dev/md0).
++When ramdisk=FILE is also present, that image is /dev/md1.
+ """
+diff --git a/arch/arm64/boot/src/block_page.h b/arch/arm64/boot/src/block_page.h
+index 013a61f..c2cf5fa 100644
+--- a/arch/arm64/boot/src/block_page.h
++++ b/arch/arm64/boot/src/block_page.h
+@@ -28,3 +28,3 @@
+ #define BLOCK_MAGIC        0x4b434f4c42574452ULL       /* "RDWBLOCK" */
+-#define BLOCK_VERSION      3
++#define BLOCK_VERSION      4
+ #define BLOCK_MAX_PARTS    160
+@@ -47,2 +47,3 @@
+ #define BLOCK_WRITE_FIRST  (PLAT->own.write_first)      /* darwin's blocks of 4096: past what the build put there */
++#define BLOCK_WRITE_END    (PLAT->own.write_end)        /* exclusive, in the partition's logical blocks */
+ #define BLOCK_DARWIN_FIRST (PLAT->own.first_lba)        /* its first and last LBA of unit 0, as the GPT has them */
+@@ -84,2 +85,3 @@ struct loader_block {
+ 	uint64_t write_first;
++	uint64_t write_end;
+ 	/* written by the kernel: what it wants, then request is advanced */
+diff --git a/arch/arm64/boot/src/console.c b/arch/arm64/boot/src/console.c
+index 9b57c23..e81a27b 100644
+--- a/arch/arm64/boot/src/console.c
++++ b/arch/arm64/boot/src/console.c
+@@ -39,3 +39,3 @@ console_banner(void)
+ 	console_attribute(EFI_TEXT_ATTRIBUTE(EFI_TEXT_LIGHTGRAY, EFI_TEXT_BLACK));
+-	print("  Open XNU boot environment  /  POCO X5 Pro\n\n");
++	print("  T505N return-path diagnostic v2\n\n");
+ }
+diff --git a/arch/arm64/boot/src/dsu_write.c b/arch/arm64/boot/src/dsu_write.c
+index 375965f..1bce3c3 100644
+--- a/arch/arm64/boot/src/dsu_write.c
++++ b/arch/arm64/boot/src/dsu_write.c
+@@ -13,2 +13,6 @@ dsu_write(efi_block_io *data, uint64_t offset, const uint8_t *src, uint64_t n)
+ 
++#ifdef HAKIOS_DISABLE_PARTITION_WRITES
++	print("dsu: patch refused: persistent partition writes disabled by this build\n");
++	return 0;
++#endif
+ 	if (bs == 0 || offset % bs || n % bs || offset > dsu_bytes || n > dsu_bytes - offset) {
+diff --git a/arch/arm64/boot/src/logstore.c b/arch/arm64/boot/src/logstore.c
+index 4c4f0b0..715b241 100644
+--- a/arch/arm64/boot/src/logstore.c
++++ b/arch/arm64/boot/src/logstore.c
+@@ -112,2 +112,6 @@ write_logs(const char *klog, uint64_t klog_len)
+ 	compose_logs(klog, klog_len);
++#ifdef HAKIOS_DISABLE_PARTITION_WRITES
++	print("log: persistent partition writes disabled by this build; log retained in RAM\n");
++	return;
++#endif
+ 	if (bio == NULL) {
+diff --git a/arch/arm64/boot/src/othercore.c b/arch/arm64/boot/src/othercore.c
+index 994ceae..762c16b 100644
+--- a/arch/arm64/boot/src/othercore.c
++++ b/arch/arm64/boot/src/othercore.c
+@@ -19,2 +19,11 @@
+ 
++/* The SM6115's Cortex-A73/A53 cores are ARMv8.0 and do not implement PAN or UAO. */
++#if defined(HAKIOS_GTA4L_NO_PAN_UAO)
++#define OTHER_CPU_CLEAR_PAN_UAO ""
++#else
++#define OTHER_CPU_CLEAR_PAN_UAO \
++        "  .inst 0xd500409f\n"                  /* msr PAN, #0 */ \
++        "  .inst 0xd500407f\n"                  /* msr UAO, #0 */
++#endif
++
+ /* each alone in a cache line: one core reads them with its caches off */
+@@ -31,2 +40,4 @@ volatile uint64_t other_cpu_probe_key1 __attribute__((aligned(64)));
+ volatile uint64_t other_cpu_probe_autia __attribute__((aligned(64)));
++/* ARMv8 baseline state on the core immediately before it enters XNU; the loader reads this after a stall. */
++volatile uint64_t other_cpu_boot_probe[11] __attribute__((aligned(64)));
+ uint64_t g_probe_keys_pa;   /* hakios: physical pac_std_keys, set while signing, read by the probe */
+@@ -177,3 +188,16 @@ __asm__ (
+         "  isb\n"
+-        "1: dsb sy\n"
++        "1: adrp x9, other_cpu_boot_probe\n"
++        "  add  x9, x9, :lo12:other_cpu_boot_probe\n"
++        "  mrs x10, mpidr_el1\n  str x10, [x9, #0]\n"
++        "  mrs x10, midr_el1\n  str x10, [x9, #8]\n"
++        "  mrs x10, currentel\n  str x10, [x9, #16]\n"
++        "  mrs x10, sctlr_el1\n  str x10, [x9, #24]\n"
++        "  mrs x10, tcr_el1\n  str x10, [x9, #32]\n"
++        "  mrs x10, cpacr_el1\n  str x10, [x9, #40]\n"
++        "  mrs x10, vbar_el1\n  str x10, [x9, #48]\n"
++        "  mrs x10, id_aa64pfr0_el1\n  str x10, [x9, #56]\n"
++        "  mrs x10, id_aa64isar0_el1\n  str x10, [x9, #64]\n"
++        "  mrs x10, id_aa64isar1_el1\n  str x10, [x9, #72]\n"
++        "  mrs x10, id_aa64mmfr0_el1\n  str x10, [x9, #80]\n"
++        "  dsb sy\n"
+         "  adrp x9, other_cpu_stage\n"
+@@ -209,4 +233,3 @@ __asm__ (
+         "  msr daifset, #0xf\n"
+-        "  .inst 0xd500409f\n"                  /* msr PAN, #0 */
+-        "  .inst 0xd500407f\n"                  /* msr UAO, #0 */
++        OTHER_CPU_CLEAR_PAN_UAO
+         "  mrs x9, sctlr_el1\n"
+diff --git a/arch/arm64/boot/src/othercore_start.c b/arch/arm64/boot/src/othercore_start.c
+index d9e42ab..6f14537 100644
+--- a/arch/arm64/boot/src/othercore_start.c
++++ b/arch/arm64/boot/src/othercore_start.c
+@@ -75,2 +75,5 @@ run_on_other_cpu(uint64_t mpidr, uint64_t entry, uint64_t boot_args_pa, const st
+ 	other_cpu_probe_key0 = other_cpu_probe_key1 = other_cpu_probe_autia = 0;
++	for (int k = 0; k < 11; k++) {
++		other_cpu_boot_probe[k] = 0;
++	}
+ 	other_cpu_stage = 0;
+@@ -82,2 +85,4 @@ run_on_other_cpu(uint64_t mpidr, uint64_t entry, uint64_t boot_args_pa, const st
+ 	clean_dcache((uint64_t)(uintptr_t)&other_cpu_probe_autia, (uint64_t)(uintptr_t)&other_cpu_probe_autia + 8);
++	clean_dcache((uint64_t)(uintptr_t)other_cpu_boot_probe,
++	    (uint64_t)(uintptr_t)other_cpu_boot_probe + sizeof(other_cpu_boot_probe));
+ 	clean_dcache((uint64_t)(uintptr_t)&other_cpu_start, (uint64_t)(uintptr_t)&other_cpu_start + sizeof(other_cpu_start));
+@@ -212,2 +217,9 @@ run_on_other_cpu(uint64_t mpidr, uint64_t entry, uint64_t boot_args_pa, const st
+ 	flush_dcache((uint64_t)(uintptr_t)&other_cpu_probe_autia, (uint64_t)(uintptr_t)&other_cpu_probe_autia + 8);
++	flush_dcache((uint64_t)(uintptr_t)other_cpu_boot_probe,
++	    (uint64_t)(uintptr_t)other_cpu_boot_probe + sizeof(other_cpu_boot_probe));
++	print("core entry: MPIDR %x MIDR %x EL %x SCTLR %x TCR %x CPACR %x VBAR %x\n",
++	    other_cpu_boot_probe[0], other_cpu_boot_probe[1], other_cpu_boot_probe[2], other_cpu_boot_probe[3],
++	    other_cpu_boot_probe[4], other_cpu_boot_probe[5], other_cpu_boot_probe[6]);
++	print("core features: PFR0 %x ISAR0 %x ISAR1 %x MMFR0 %x\n",
++	    other_cpu_boot_probe[7], other_cpu_boot_probe[8], other_cpu_boot_probe[9], other_cpu_boot_probe[10]);
+ 	print("pac: CORE200-PROBEv6 pacib_zero=%x pacib_real=%x pacia_zero=%x (fault lr 1aac2370073e3604)\n",
+diff --git a/arch/arm64/boot/src/own_partition.c b/arch/arm64/boot/src/own_partition.c
+index b54729a..040ae37 100644
+--- a/arch/arm64/boot/src/own_partition.c
++++ b/arch/arm64/boot/src/own_partition.c
+@@ -9,6 +9,9 @@ block_is_darwin(const efi_partition_info *info, const efi_block_io *bio, const s
+ {
+-	static const char name[] = "darwin";
++	const char *name = PLAT->own.name;
+ 	const char *why = NULL;
+ 
+-	for (unsigned i = 0; i < sizeof(name); i++) {
++	if (name == NULL) {
++		return 0;
++	}
++	for (unsigned i = 0; i < sizeof(bp->name); i++) {
+ 		if (bp->name[i] != name[i]) {
+@@ -16,4 +19,9 @@ block_is_darwin(const efi_partition_info *info, const efi_block_io *bio, const s
+ 		}
++		if (name[i] == 0) {
++			break;
++		}
+ 	}
+-	if (BLOCK_DARWIN_LAST == 0 || BLOCK_DARWIN_LAST < BLOCK_DARWIN_FIRST) {
++	if (BLOCK_DARWIN_LAST == 0 || BLOCK_DARWIN_LAST < BLOCK_DARWIN_FIRST ||
++	    PLAT->own.block_size == 0 || BLOCK_WRITE_FIRST >= BLOCK_WRITE_END ||
++	    BLOCK_WRITE_END > BLOCK_DARWIN_LAST - BLOCK_DARWIN_FIRST + 1) {
+ 		why = "this board's file does not say which partition that is (storage { })";
+@@ -29,3 +37,3 @@ block_is_darwin(const efi_partition_info *info, const efi_block_io *bio, const s
+ 		why = "it is not on the first logical unit";
+-	} else if (bp->block_size != 4096 || bp->blocks != BLOCK_DARWIN_LAST - BLOCK_DARWIN_FIRST + 1) {
++	} else if (bp->block_size != PLAT->own.block_size || bp->blocks != BLOCK_DARWIN_LAST - BLOCK_DARWIN_FIRST + 1) {
+ 		why = "its blocks are not what they were";
+@@ -38,4 +46,4 @@ block_is_darwin(const efi_partition_info *info, const efi_block_io *bio, const s
+ 	}
+-	print("ufs: darwin (LBA %d..%d of unit 0): its blocks from %d on may be written this run\n",
+-	    info->start_lba, info->end_lba, BLOCK_WRITE_FIRST);
++	print("ufs: %s (LBA %d..%d of unit 0): only blocks [%d,%d) may be written this run\n",
++	    name, info->start_lba, info->end_lba, BLOCK_WRITE_FIRST, BLOCK_WRITE_END);
+ 	return 1;
+diff --git a/arch/arm64/boot/src/payload.c b/arch/arm64/boot/src/payload.c
+index 924670a..0e82809 100644
+--- a/arch/arm64/boot/src/payload.c
++++ b/arch/arm64/boot/src/payload.c
+@@ -13,2 +13,4 @@ struct payload_info {
+ 	uint64_t resident_rd;           /* size of a root image the host put at the resident address */
++	const uint8_t *resident_image;  /* root image in the payload, copied into the resident address */
++	uint32_t resident_image_size;
+ 	const uint8_t *identity;        /* which iPhone Darwin is told it runs on (identity_given.c), when the payload says */
+@@ -218,2 +220,5 @@ parse_payload(struct payload_info *pi, int verbose)
+ 			pi->resident_rd = parse_number(text, 16); /* e.g. loaded there by QEMU; see RESIDENT_RD_OFFSET */
++		} else if (str_eq(name, "resident")) {
++			pi->resident_image = p + sizeof(*e);
++			pi->resident_image_size = e->size;
+ 		} else if (str_eq(name, "checkpoint")) {
+diff --git a/arch/arm64/boot/src/platform.h b/arch/arm64/boot/src/platform.h
+index 2ac9fdd..13d282a 100644
+--- a/arch/arm64/boot/src/platform.h
++++ b/arch/arm64/boot/src/platform.h
+@@ -28,3 +28,5 @@ struct platform {
+ 		uint64_t first_lba, last_lba;   /* where it begins and ends on the first logical unit */
+-		uint64_t write_first;           /* the first of its blocks (of 4096) a write may reach: past what the build put there */
++		uint64_t write_first, write_end; /* partition-relative logical blocks, [first,end) */
++		uint32_t block_size;
++		const char *name;
+ 	} own;
+diff --git a/arch/arm64/boot/src/return.c b/arch/arm64/boot/src/return.c
+index 8696167..f90620d 100644
+--- a/arch/arm64/boot/src/return.c
++++ b/arch/arm64/boot/src/return.c
+@@ -39,2 +39,33 @@ void loader_return_stub(void);
+ 
++#if defined(HAKIOS_GTA4L_NO_PAN_UAO)
++#define RETURN_CLEAR_PAN_UAO ""
++#else
++#define RETURN_CLEAR_PAN_UAO \
++        "  .inst 0xd500409f\n"          /* msr PAN, #0 */ \
++        "  .inst 0xd500407f\n"          /* msr UAO, #0 */
++#endif
++
++#define RETPROBE_STR_INNER(x) #x
++#define RETPROBE_STR(x) RETPROBE_STR_INNER(x)
++#if defined(HAKIOS_GTA4L_RETURN_STUB_PROBE)
++#define RETURN_STUB_MARKER(offlo, offhi, colorlo, colorhi) \
++        "  movz x12, #0x5c00, lsl #16\n" \
++        "  movz w13, #" RETPROBE_STR(colorlo) "\n" \
++        "  movk w13, #" RETPROBE_STR(colorhi) ", lsl #16\n" \
++        "  movz x14, #" RETPROBE_STR(offlo) "\n" \
++        "  movk x14, #" RETPROBE_STR(offhi) ", lsl #16\n" \
++        "  add x12, x12, x14\n" \
++        "  str w13, [x12]\n" \
++        "  dsb sy\n"
++#define RETURN_STUB_MARKERS \
++        RETURN_STUB_MARKER(0x4150, 0x69, 0x00ff, 0xff00) /* band 11: stub entry */ \
++        RETURN_STUB_MARKER(0x6910, 0x72, 0xff00, 0xff00) /* band 12: after optional sysregs */ \
++        RETURN_STUB_MARKER(0x90d0, 0x7b, 0x0000, 0xffff) /* band 13: MMU off */ \
++        RETURN_STUB_MARKER(0xb890, 0x84, 0xff00, 0xffff) /* band 14: saved MMU restored */ \
++        RETURN_STUB_MARKER(0xe050, 0x8d, 0xffff, 0xff00) /* band 15: before C return */
++#else
++#define RETURN_STUB_MARKER(offlo, offhi, colorlo, colorhi) ""
++#define RETURN_STUB_MARKERS ""
++#endif
++
+ __asm__ (
+@@ -91,4 +122,3 @@ __asm__ (
+          * (including the exception handler's own stack push) faults. */
+-        "  .inst 0xd500409f\n"          /* msr PAN, #0 */
+-        "  .inst 0xd500407f\n"          /* msr UAO, #0 */
++        RETURN_CLEAR_PAN_UAO
+         "  mrs x9, sctlr_el1\n"
+@@ -99,2 +129,6 @@ __asm__ (
+         "  isb\n"
++        /* The XNU return TTBR maps only this loader block; write GOP probes with MMU off. */
++        RETURN_STUB_MARKER(0x4150, 0x69, 0x00ff, 0xff00)
++        RETURN_STUB_MARKER(0x6910, 0x72, 0xff00, 0xff00)
++        RETURN_STUB_MARKER(0x90d0, 0x7b, 0x0000, 0xffff)
+         "  adrp x10, loader_ctx\n"
+@@ -135,2 +169,3 @@ __asm__ (
+         "  ldr x9, [x10, #72]\n  msr cntv_ctl_el0, x9\n"
++        RETURN_STUB_MARKER(0xb890, 0x84, 0xff00, 0xffff)
+         "  ldr x18, [x10, #112]\n"
+@@ -146,2 +181,3 @@ __asm__ (
+         "  stp x6, x7, [x10, #264]\n"   /* LR, SP */
++        RETURN_STUB_MARKER(0xe050, 0x8d, 0xffff, 0xff00)
+         "  ldr x9, [x10, #64]\n  msr daif, x9\n"
+diff --git a/arch/arm64/boot/src/run.c b/arch/arm64/boot/src/run.c
+index 35dae2d..72c1e2b 100644
+--- a/arch/arm64/boot/src/run.c
++++ b/arch/arm64/boot/src/run.c
+@@ -57,2 +57,9 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
+ 	}
++	if (pi.resident_image != NULL && (pi.resident_image_size == 0 || pi.resident_rd != 0)) {
++		print("resident image: empty or conflicts with rdres; not started\n");
++		return 0;
++	}
++	if (pi.resident_image != NULL) {
++		resident_rd_size = pi.resident_image_size;
++	}
+ 	if (!have_checkpoint) {
+@@ -91,6 +98,2 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
+ 		 * kernel would be told of one past it -- and the USB commands that read and patch it would go there too) */
+-		if (pi.resident_rd > win_size || RESIDENT_RD_OFFSET + pi.resident_rd > win_size) {
+-			print("rdres %x: past the RAM given to the kernel (%x bytes): not started\n", pi.resident_rd, win_size);
+-			return 0;
+-		}
+ 		resident_rd_size = pi.resident_rd;
+@@ -101,2 +104,8 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
+ 
++		if (resident_rd_size > win_size || RESIDENT_RD_OFFSET + resident_rd_size > win_size) {
++			print("resident image %x: past the RAM given to the kernel (%x bytes): not started\n",
++			    resident_rd_size, win_size);
++			return 0;
++		}
++
+ 		if (kern_hi + rd_size > res_pa) {
+@@ -105,2 +114,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
+ 		}
++		if (pi.resident_image != NULL) {
++			memset((void *)res_pa, 0, res_size);
++			memcpy((void *)res_pa, pi.resident_image, pi.resident_image_size);
++			print("resident image copied to pa %x size %x\n", res_pa, res_size);
++		}
+ 		if (rd_size == 0) {
+@@ -148,2 +162,6 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
+ 
++	/* The SM6115 has two four-core clusters, with MPIDRs 0..3 and 0x100..0x103. */
++	#define PLATFORM_CORE_MPIDR(n) (str_eq(PLAT->name, "gta4l") ? \
++	    ((n) < 4 ? (uint64_t)(n) : 0x100u + (uint64_t)(n) - 4u) : \
++	    (uint64_t)(n) << PLAT->core_shift)
+ 	/* "bootcpu=N" among the kernel's arguments: run it on core N (see run_on_other_cpu) */
+@@ -166,3 +184,3 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
+ 		if (starts_with(c, "bootcpu=") && (c == pi.cmdline || c[-1] == ' ') && c[8] >= '0' && c[8] <= '7') {
+-			kernel_mpidr = (uint64_t)(c[8] - '0') << PLAT->core_shift;
++			kernel_mpidr = PLATFORM_CORE_MPIDR(c[8] - '0');
+ 		}
+@@ -184,2 +202,8 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
+ 	}
++#ifdef HAKIOS_DISABLE_PARTITION_WRITES
++	if (block_write_requested) {
++		print("ufs: partition writes disabled by this build\n");
++	}
++	block_write_requested = 0;
++#endif
+ 	if (battery_requested) {
+@@ -593,3 +617,13 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
+ 	uint64_t cpu_mpidr[8] = { kernel_mpidr };
+-	int cpu_count = 1, boot_core = (int)(kernel_mpidr >> plat->core_shift);
++	int cpu_count = 1, boot_core = -1;
++	for (int i = 0; i < plat->cores; i++) {
++		if (PLATFORM_CORE_MPIDR(i) == kernel_mpidr) {
++			boot_core = i;
++			break;
++		}
++	}
++	if (boot_core < 0) {
++		print("boot core %x is absent from the platform map\n", kernel_mpidr);
++		return 1;
++	}
+ 
+@@ -599,3 +633,3 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
+ 				int core = side == 0 ? boot_core + distance : boot_core - distance;
+-				uint64_t mpidr = (uint64_t)core << plat->core_shift;
++				uint64_t mpidr = PLATFORM_CORE_MPIDR(core);
+ 				int64_t state;
+@@ -637,3 +671,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
+ 		 * (XNU's ml_parse_cpu_topology reads it as a number, 'E' or 'P') */
+-		if (plat->small_cores & (1u << ((cpu_mpidr[i] >> plat->core_shift) & 31))) {
++		int core_index = 0;
++		while (core_index < plat->cores && PLATFORM_CORE_MPIDR(core_index) != cpu_mpidr[i]) {
++			core_index++;
++		}
++		if (core_index < plat->cores && (plat->small_cores & (1u << core_index))) {
+ 			dt_prop_u32(&w, "small-core", 1);
+diff --git a/arch/arm64/boot/src/ufs_service.c b/arch/arm64/boot/src/ufs_service.c
+index fcf01c2..c4d764b 100644
+--- a/arch/arm64/boot/src/ufs_service.c
++++ b/arch/arm64/boot/src/ufs_service.c
+@@ -255,2 +255,3 @@ block_start(void)
+ 		block_shared.write_first = BLOCK_WRITE_FIRST;
++		block_shared.write_end = BLOCK_WRITE_END;
+ 	}
+@@ -392,3 +393,4 @@ block_poll(void)
+ 			if ((block_part_kept[part].flags & BLOCK_PART_RAW_GPT) || block_write_part < 0 ||
+-			    part != (uint32_t)block_write_part || lba < BLOCK_WRITE_FIRST) {
++			    part != (uint32_t)block_write_part || lba < BLOCK_WRITE_FIRST ||
++			    lba >= BLOCK_WRITE_END || count > BLOCK_WRITE_END - lba) {
+ 				/* not darwin, or not past what the build writes from the computer: never */
+diff --git a/arch/arm64/include/pexpert/BCM2837.h b/arch/arm64/include/pexpert/BCM2837.h
+index 5c7aa29..19a320a 100644
+--- a/arch/arm64/include/pexpert/BCM2837.h
++++ b/arch/arm64/include/pexpert/BCM2837.h
+@@ -18,3 +18,5 @@
+  */
++#if !defined(HAKIOS_GTA4L)
+ #define __ARM_AMP__ 1
++#endif
+ 
+@@ -31,3 +33,5 @@
+  */
++#if !defined(HAKIOS_GTA4L)
+ #define __ARM_PAN_AVAILABLE__     1
++#endif
+ 
+diff --git a/arch/arm64/kernel/a64emu.c b/arch/arm64/kernel/a64emu.c
+index f712213..a61552d 100644
+--- a/arch/arm64/kernel/a64emu.c
++++ b/arch/arm64/kernel/a64emu.c
+@@ -1,3 +1,3 @@
+ /*
+- * The instructions of arm64e user code that a Cortex-A78/A55 (ARMv8.2) does not have, done
++ * The instructions of arm64e user code that the target Cortex-A73/A53 (ARMv8-A) does not have, done
+  * here when one of them traps (undefined instruction from EL0).
+@@ -25,2 +25,3 @@
+ #include <mach/arm/thread_status.h>
++#include <kern/locks.h>
+ #include <kern/task.h>
+@@ -33,8 +34,25 @@ bool hakios_a64emu(arm_context_t *context);
+ enum {
+-	EMU_RET, EMU_BR, EMU_BLR, EMU_PAC, EMU_PACGA, EMU_LDRA, EMU_RCPC2, EMU_FJCVTZS, EMU_SB, EMU_KINDS
++	EMU_RET, EMU_BR, EMU_BLR, EMU_PAC, EMU_PACGA, EMU_LDRA, EMU_RCPC, EMU_RCPC2, EMU_LSE_RMW, EMU_LSE_CAS, EMU_LSE_CASP,
++	EMU_FJCVTZS, EMU_SB, EMU_KINDS
+ };
+ static const char *const emu_names[EMU_KINDS] = {
+-	"RETAA/RETAB", "BRAA*", "BLRAA*", "PAC/AUT", "PACGA", "LDRAA/LDRAB", "LDAPUR/STLUR", "FJCVTZS", "SB"
++	"RETAA/RETAB", "BRAA*", "BLRAA*", "PAC/AUT", "PACGA", "LDRAA/LDRAB", "LDAPR", "LDAPUR/STLUR", "LSE-RMW",
++	"LSE-CAS", "LSE-CASP", "FJCVTZS", "SB"
+ };
+ static uint64_t emu_count[EMU_KINDS];
++static LCK_GRP_DECLARE(a64emu_lse_group, "a64emu_lse");
++static LCK_MTX_DECLARE(a64emu_lse_lock, &a64emu_lse_group);
++
++static uint64_t
++size_mask(unsigned size)
++{
++	return size == 8 ? UINT64_MAX : (1ULL << (size * 8)) - 1;
++}
++
++static int64_t
++sign_extend_size(uint64_t value, unsigned size)
++{
++	unsigned bits = size * 8;
++	return (int64_t)(value << (64 - bits)) >> (64 - bits);
++}
+ 
+@@ -136,2 +154,121 @@ js_int32(uint64_t bits, bool *exact)
+ 
++/*
++ * LSE atomics are optional in ARMv8-A.  On gta4l all user-mode LSE instructions trap, so
++ * serialize their emulation and perform the access through XNU's guarded copy routines.
++ * Keeping the lock across copyin/copyout makes the RMW indivisible with respect to other
++ * emulated LSE instructions; this target currently brings up one CPU, and all its cores
++ * report Atomic=0.
++ */
++static bool
++emulate_lse_rmw(arm_context_t *context, uint32_t instr, unsigned *kind)
++{
++	arm_saved_state_t *ss = &context->ss;
++	unsigned size = 1U << (instr >> 30), op = (instr >> 12) & 0xf;
++	unsigned rs = (instr >> 16) & 31, rn = (instr >> 5) & 31, rt = instr & 31;
++	uint64_t address = xreg(ss, rn, true), mask = size_mask(size), old_value = 0;
++	uint64_t operand = xreg(ss, rs, false) & mask, new_value;
++	int error;
++
++	if (size > 8 || op > 8 || (address & (size - 1)) != 0) {
++		return false;
++	}
++	*kind = EMU_LSE_RMW;
++	lck_mtx_lock(&a64emu_lse_lock);
++	if ((instr & (1U << 22)) != 0) {
++		__builtin_arm_dmb(0xb);               /* release: DMB ISH before the access */
++	}
++	error = user_load((user_addr_t)address, &old_value, size);
++	if (error != 0) {
++		lck_mtx_unlock(&a64emu_lse_lock);
++		return false;
++	}
++	old_value &= mask;
++	switch (op) {
++	case 0: new_value = old_value + operand; break;             /* LDADD */
++	case 1: new_value = old_value & ~operand; break;             /* LDCLR */
++	case 2: new_value = old_value ^ operand; break;              /* LDEOR */
++	case 3: new_value = old_value | operand; break;              /* LDSET */
++	case 4: new_value = sign_extend_size(old_value, size) > sign_extend_size(operand, size) ? old_value : operand; break;
++	case 5: new_value = sign_extend_size(old_value, size) < sign_extend_size(operand, size) ? old_value : operand; break;
++	case 6: new_value = old_value > operand ? old_value : operand; break;
++	case 7: new_value = old_value < operand ? old_value : operand; break;
++	default: new_value = operand; break;                         /* SWP */
++	}
++	error = user_store((user_addr_t)address, new_value & mask, size);
++	if (error == 0 && (instr & (1U << 23)) != 0) {
++		__builtin_arm_dmb(0xb);               /* acquire: DMB ISH after the access */
++	}
++	lck_mtx_unlock(&a64emu_lse_lock);
++	if (error != 0) {
++		return false;
++	}
++	set_xreg(ss, rt, old_value, false);
++	set_saved_state_pc(ss, get_saved_state_pc(ss) + 4);
++	return true;
++}
++
++static bool
++emulate_lse_cas(arm_context_t *context, uint32_t instr, unsigned *kind, bool pair)
++{
++	arm_saved_state_t *ss = &context->ss;
++	unsigned size_code = instr >> 30;
++	unsigned size = pair ? (size_code <= 1 ? (4U << size_code) : 0) : (1U << size_code);
++	unsigned rs = (instr >> 16) & 31;
++	unsigned rn = (instr >> 5) & 31, rt = instr & 31;
++	uint64_t address = xreg(ss, rn, true), mask = size ? size_mask(size) : 0;
++	uint64_t expected[2] = { xreg(ss, rs, false) & mask, 0 };
++	uint64_t desired[2] = { xreg(ss, rt, false) & mask, 0 };
++	uint64_t old[2] = { 0, 0 };
++	uint8_t old_bytes[16], new_bytes[16];
++	unsigned bytes = size * (pair ? 2 : 1);
++	const char *failed_at = "copyin";
++	int error;
++
++	if (size == 0 || (!pair && size > 8) ||
++	    (address & (bytes - 1)) != 0 || (pair && ((rs | rt) & 1) != 0)) {
++		return false;
++	}
++	if (pair) {
++		expected[1] = xreg(ss, (rs + 1) & 31, false) & mask;
++		desired[1] = xreg(ss, (rt + 1) & 31, false) & mask;
++		memcpy(new_bytes, &desired[0], size);
++		memcpy(new_bytes + size, &desired[1], size);
++	}
++	*kind = pair ? EMU_LSE_CASP : EMU_LSE_CAS;
++	lck_mtx_lock(&a64emu_lse_lock);
++	if ((instr & (1U << 22)) != 0) {
++		__builtin_arm_dmb(0xb);
++	}
++	error = copyin((user_addr_t)address, old_bytes, bytes);
++	if (error == 0) {
++		memcpy(&old[0], old_bytes, size);
++		if (pair) {
++			memcpy(&old[1], old_bytes + size, size);
++		}
++	}
++	if (error == 0 && old[0] == expected[0] && (!pair || old[1] == expected[1])) {
++		if (!pair) {
++			memcpy(new_bytes, &desired[0], size);
++		}
++		failed_at = "copyout";
++		error = copyout(new_bytes, (user_addr_t)address, bytes);
++	}
++	if (error == 0 && (instr & (1U << 23)) != 0) {
++		__builtin_arm_dmb(0xb);
++	}
++	lck_mtx_unlock(&a64emu_lse_lock);
++	if (error != 0) {
++		printf("a64emu: LSE-CAS fault at %s instr=%#x address=%#llx bytes=%u error=%d old=%#llx expected=%#llx\n",
++		    failed_at, instr, (unsigned long long)address, bytes, error,
++		    (unsigned long long)old[0], (unsigned long long)expected[0]);
++		return false;
++	}
++	set_xreg(ss, rs, old[0] & mask, false);
++	if (pair) {
++		set_xreg(ss, (rs + 1) & 31, old[1] & mask, false);
++	}
++	set_saved_state_pc(ss, get_saved_state_pc(ss) + 4);
++	return true;
++}
++
+ static bool
+@@ -189,2 +326,15 @@ emulate(arm_context_t *context, uint32_t instr, unsigned *kind)
+ 	}
++	if ((instr & 0x3ffffc00U) == 0x38bfc000U) {                     /* LDAPR{B,H}, LDAPR W/X */
++		unsigned size = 1U << (instr >> 30), rn = (instr >> 5) & 31, rt = instr & 31;
++		uint64_t address = xreg(ss, rn, true), value = 0;
++
++		*kind = EMU_RCPC;
++		if (user_load((user_addr_t)address, &value, size) != 0) {
++			return false;
++		}
++		__builtin_arm_dmb(0x9);                     /* DMB ISHLD: LDAPR acquire ordering */
++		set_xreg(ss, rt, value, false);
++		set_saved_state_pc(ss, pc + 4);
++		return true;
++	}
+ 	if ((instr & 0x3f200c00U) == 0x19000000U) {                     /* LDAPUR*, STLUR* */
+@@ -222,2 +372,11 @@ emulate(arm_context_t *context, uint32_t instr, unsigned *kind)
+ 	}
++	if ((instr & 0x3f200c00U) == 0x38200000U) {                     /* LD{ADD,CLR,EOR,SET,SMAX,SMIN,UMAX,UMIN}, SWP */
++		return emulate_lse_rmw(context, instr, kind);
++	}
++	if ((instr & 0x3fa07c00U) == 0x08a07c00U) {                     /* CAS */
++		return emulate_lse_cas(context, instr, kind, false);
++	}
++	if ((instr & 0x3fa07c00U) == 0x08207c00U) {                     /* CASP */
++		return emulate_lse_cas(context, instr, kind, true);
++	}
+ 	if ((instr & 0xfffffc00U) == 0x1e7e0000U) {                     /* FJCVTZS Wd, Dn */
+diff --git a/arch/arm64/kernel/gic_v3_irq.c b/arch/arm64/kernel/gic_v3_irq.c
+index dc28d9b..277c06a 100644
+--- a/arch/arm64/kernel/gic_v3_irq.c
++++ b/arch/arm64/kernel/gic_v3_irq.c
+@@ -77,3 +77,8 @@
+ #define GIC_SGI_STOP            1           /* psci_smp_stop_here(): the system is going back to the boot loader */
++#if defined(HAKIOS_GTA4L) && HAKIOS_GTA4L
++/* SM-T505N: the third arm,armv8-timer interrupt is PPI index 3 (INTID 16 + 3). */
++#define GIC_INTID_VTIMER        19
++#else
+ #define GIC_INTID_VTIMER        27          /* EL1 virtual timer PPI */
++#endif
+ #define GIC_INTID_SPI_MIN       32
+diff --git a/arch/arm64/kernel/loader_return.c b/arch/arm64/kernel/loader_return.c
+index 3e45a22..ab1862f 100644
+--- a/arch/arm64/kernel/loader_return.c
++++ b/arch/arm64/kernel/loader_return.c
+@@ -1027,3 +1027,4 @@ hk_crash_report(const char *name, int pid, int sig)
+ 	char line[200];
+-	uint64_t fp, frame[2];
++	uint64_t fp, frame[2], pc;
++	uint32_t instruction;
+ 
+@@ -1037,6 +1038,19 @@ hk_crash_report(const char *name, int pid, int sig)
+ 	loader_log_line(line);
+-	snprintf(line, sizeof(line), "hakios:   x0 %llx x1 %llx x2 %llx x3 %llx x8 %llx x16 %llx\n",
+-	    get_saved_state_reg(ss, 0), get_saved_state_reg(ss, 1), get_saved_state_reg(ss, 2),
+-	    get_saved_state_reg(ss, 3), get_saved_state_reg(ss, 8), get_saved_state_reg(ss, 16));
+-	loader_log_line(line);
++	pc = HK_USER_ADDR(get_saved_state_pc(ss));
++	if ((pc & 3u) == 0 && copyin((user_addr_t)pc, &instruction, sizeof(instruction)) == 0) {
++		snprintf(line, sizeof(line), "hakios:   fault instruction at %llx: %08x\n", pc, instruction);
++		loader_log_line(line);
++	} else {
++		snprintf(line, sizeof(line), "hakios:   fault instruction at %llx: unreadable\n", pc);
++		loader_log_line(line);
++	}
++	for (unsigned first = 0; first < 29; first += 4) {
++		uint64_t r0 = get_saved_state_reg(ss, first);
++		uint64_t r1 = first + 1 < 29 ? get_saved_state_reg(ss, first + 1) : 0;
++		uint64_t r2 = first + 2 < 29 ? get_saved_state_reg(ss, first + 2) : 0;
++		uint64_t r3 = first + 3 < 29 ? get_saved_state_reg(ss, first + 3) : 0;
++		snprintf(line, sizeof(line), "hakios:   x%u %llx x%u %llx x%u %llx x%u %llx\n",
++		    first, r0, first + 1, r1, first + 2, r2, first + 3, r3);
++		loader_log_line(line);
++	}
+ 	fp = get_saved_state_fp(ss);
+diff --git a/components/metal/plugin/src/c_api.cpp b/components/metal/plugin/src/c_api.cpp
+index 405669c..e26eece 100644
+--- a/components/metal/plugin/src/c_api.cpp
++++ b/components/metal/plugin/src/c_api.cpp
+@@ -263,5 +263,5 @@ void hakios_metal_draw_group_stats(uint64_t built[8], uint64_t words[8], uint64_
+ 
+-// Tiles, GMEM offsets and the shader compiler are built for one chip (a6xx.hpp). A kernel that does not say (0) is taken at its
+-// word that it is that one: only a chip it names as another is refused, so that the window server stays on OpenGL ES there.
+-bool hakios_metal_chip_known(uint32_t chip) { return chip == 0 || chip == a6xx::kChipId; }
++// Tiles, GMEM offsets and shader packets are built for one chip (a6xx.hpp).
++// An unanswered chip query cannot authorize commands for that chip.
++bool hakios_metal_chip_known(uint32_t chip) { return chip == a6xx::kChipId; }
+ [[maybe_unused]] static bool chipKnown(uint32_t chip) { return hakios_metal_chip_known(chip); }
+diff --git a/components/metal/plugin/tests/c_api_test.cpp b/components/metal/plugin/tests/c_api_test.cpp
+index 1b9d8b3..540613d 100644
+--- a/components/metal/plugin/tests/c_api_test.cpp
++++ b/components/metal/plugin/tests/c_api_test.cpp
+@@ -63,4 +63,5 @@ TEST(c_api_copy_and_callbacks) {
+     CHECK(hakios_metal_open() == nullptr);      // no kernel GPU on this machine
+-    CHECK(hakios_metal_chip_known(0x06030500));  // this phone's
+-    CHECK(hakios_metal_chip_known(0));           // a kernel that does not say
++    CHECK(hakios_metal_chip_known(0x06030500));  // this build's A635 profile
++    CHECK(!hakios_metal_chip_known(0));          // an unanswered chip query cannot authorize this chip's packets
++    CHECK(!hakios_metal_chip_known(0x06010000)); // A610 needs its own Gen 1 tables, not these Gen 4 packets
+     CHECK(!hakios_metal_chip_known(0x06060000)); // another Adreno: the tables here would hang it
+diff --git a/components/metal/tools/mesa/air/air_metal.c b/components/metal/tools/mesa/air/air_metal.c
+index f12dc87..e3304e5 100644
+--- a/components/metal/tools/mesa/air/air_metal.c
++++ b/components/metal/tools/mesa/air/air_metal.c
+@@ -72,2 +72,5 @@
+ #include <xf86drm.h>
++#include <unistd.h>
++#include <fcntl.h>
++#include "freedreno_resource.h"
+ #endif
+@@ -4644,2 +4647,4 @@ null_view(struct rwa_device *device)
+       device->null_view = device->pipe->create_sampler_view(device->pipe, device->null_res, &vt);
++      if (!device->null_view)
++         pipe_resource_reference(&device->null_res, NULL);
+    }
+@@ -4734,3 +4739,4 @@ argbuf_mask_of(const struct air_shader_info *info, const char *name, unsigned *m
+ static int
+-check_bindings(const struct air_shader_info *info, const struct rwa_slot *slots,
++check_bindings(struct rwa_device *device, const struct air_shader_info *info,
++               const struct rwa_slot *slots,
+                const struct rwa_bindings *bindings,
+@@ -4739,5 +4745,5 @@ check_bindings(const struct air_shader_info *info, const struct rwa_slot *slots,
+ {
++   (void)device;
+    for (unsigned i = 0; i < info->num_resources; i++) {
+       const struct air_resource *r = &info->resources[i];
+-
+       if (r->unused)
+@@ -4817,4 +4823,5 @@ check_bindings(const struct air_shader_info *info, const struct rwa_slot *slots,
+          if (!member && !stored && (src >= bindings->texture_count ||
+-                                    !bindings->textures[src]))
++                                    !bindings->textures[src])) {
+             break;      /* sampled from a slot left empty: null_view stands in (bind_stage) */
++         }
+          if (!member && (src >= bindings->texture_count || !bindings->textures[src])) {
+@@ -4964,2 +4971,21 @@ image_view_level(const struct air_resource *r, const struct rwa_bindings *bindin
+ 
++#ifdef GALLIUM_FREEDRENO
++/* Inspect existing BOs without exporting resources or changing their layout. */
++static void trace_bound(const char *name, const char *kind, unsigned slot,
++                        struct pipe_resource *res, unsigned offset, unsigned size)
++{
++   struct fd_bo *bo = res ? fd_resource(res)->bo : NULL;
++   char line[256];
++   int len = snprintf(line, sizeof(line),
++      "hakiosmetal[%d]: bindactual %s %s slot=%u iova=%#llx offset=%u size=%u\n",
++      getpid(), name, kind, slot, (unsigned long long)(bo ? fd_bo_get_iova(bo) : 0), offset, size);
++   if (len <= 0 || (size_t)len >= sizeof(line)) return;
++   int fd = open("/dev/console", O_WRONLY | O_NOCTTY | O_CLOEXEC);
++   if (fd >= 0) {
++      (void)write(fd, line, (size_t)len);
++      close(fd);
++   }
++}
++#endif
++
+ static int
+@@ -4972,2 +4998,8 @@ bind_stage(struct rwa_device *device, mesa_shader_stage stage,
+ {
++#ifdef GALLIUM_FREEDRENO
++   static unsigned trace_count;
++   const bool tracing = !device->software && stage != MESA_SHADER_COMPUTE &&
++      __atomic_fetch_add(&trace_count, 1, __ATOMIC_RELAXED) < 12;
++   if (tracing) trace_bound(name, "stage", stage, NULL, 0, info->num_resources);
++#endif
+    struct pipe_context *pipe = device->pipe;
+@@ -5174,2 +5206,6 @@ bind_stage(struct rwa_device *device, mesa_shader_stage stage,
+          }
++#ifdef GALLIUM_FREEDRENO
++         if (tracing) trace_bound(name, cb.user_buffer ? "ubo-upload" : "ubo",
++                                  r->index, cb.buffer, cb.buffer_offset, cb.buffer_size);
++#endif
+          pipe->set_constant_buffer(pipe, stage, r->index, &cb);
+@@ -5181,2 +5217,8 @@ bind_stage(struct rwa_device *device, mesa_shader_stage stage,
+             views[r->index] = null_view(device);
++            if (!views[r->index]) {
++               for (unsigned j = 0; j < num_copies; j++)
++                  pipe_resource_reference(&copies[j], NULL);
++               say(why, why_size, "%s: cannot allocate fallback texture for slot %u", name, r->index);
++               return -1;
++            }
+             num_views = MAX2(num_views, r->index + 1);
+@@ -5327,2 +5369,13 @@ bind_stage(struct rwa_device *device, mesa_shader_stage stage,
+ 
++#ifdef GALLIUM_FREEDRENO
++   if (tracing) {
++      for (unsigned i = 0; i < num_ssbo; i++)
++         if (sb[i].buffer) trace_bound(name, "ssbo", i, sb[i].buffer, sb[i].buffer_offset, sb[i].buffer_size);
++      for (unsigned i = 0; i < num_views; i++)
++         if (views[i]) trace_bound(name, views[i] == device->null_view ? "fallback" : "tex", i,
++                                   views[i]->texture, 0, views[i]->texture->width0);
++      for (unsigned i = 0; i < num_images; i++)
++         if (images[i].resource) trace_bound(name, "image", i, images[i].resource, 0, images[i].resource->width0);
++   }
++#endif
+    if (num_ssbo)
+@@ -5699,3 +5752,3 @@ rwa_dispatch_buffers(struct rwa_compute *compute, const struct rwa_bindings *bin
+     */
+-   if (check_bindings(&compute->info, compute->slots, bindings, table, table_count,
++   if (check_bindings(device, &compute->info, compute->slots, bindings, table, table_count,
+                       name, why, why_size) != 0)
+@@ -9397,3 +9450,3 @@ rwa_render_draw(struct rwa_render *render, const struct rwa_draw *draw,
+    /* Everything each stage declares has to be bound, the same check a dispatch makes. */
+-   if (check_bindings(&render->finfo, render->frag_slots, &draw->fragment,
++   if (check_bindings(device, &render->finfo, render->frag_slots, &draw->fragment,
+                       draw->fragment_buffer_table, draw->fragment_buffer_table_count, fname, why,
+@@ -9404,3 +9457,3 @@ rwa_render_draw(struct rwa_render *render, const struct rwa_draw *draw,
+       vname = render->vinfo.entry_point ? render->vinfo.entry_point : "the vertex shader";
+-      if (check_bindings(&render->vinfo, render->vert_slots, &draw->vertex,
++      if (check_bindings(device, &render->vinfo, render->vert_slots, &draw->vertex,
+                          draw->vertex_buffer_table, draw->vertex_buffer_table_count, vname, why,
+diff --git a/components/metal/tools/mesa/darwin-drm/darwin_drm.c b/components/metal/tools/mesa/darwin-drm/darwin_drm.c
+index 7fb500d..f7f6e81 100644
+--- a/components/metal/tools/mesa/darwin-drm/darwin_drm.c
++++ b/components/metal/tools/mesa/darwin-drm/darwin_drm.c
+@@ -192,2 +192,20 @@ hakios_drm_unmap(int fd, uint32_t handle, void *address)
+ 
++/* Read, without changing it, the IOVA already assigned by HakiosGPU to a GEM handle. */
++int
++hakios_drm_iova(int fd, uint32_t handle, uint64_t *address)
++{
++	struct msm_gem_info {
++		uint32_t handle, info;
++		uint64_t value;
++		uint32_t len, pad;
++	} request = { .handle = handle, .info = 1 };
++
++	(void)fd;
++	if (address == NULL || drmCommandWriteRead(0, 0x03, &request, sizeof(request)) != 0) {
++		return -1;
++	}
++	*address = request.value;
++	return *address != 0 ? 0 : -1;
++}
++
+ int
+diff --git a/components/metal/tools/mesa/darwin-drm/xf86drm.h b/components/metal/tools/mesa/darwin-drm/xf86drm.h
+index a4c9d7d..8adef20 100644
+--- a/components/metal/tools/mesa/darwin-drm/xf86drm.h
++++ b/components/metal/tools/mesa/darwin-drm/xf86drm.h
+@@ -58,2 +58,4 @@ void *hakios_drm_map(int fd, uint32_t handle, uint64_t size);
+ void hakios_drm_unmap(int fd, uint32_t handle, void *address);
++/* Diagnostic aid for matching a Gallium buffer with the kernel's GPU VA. */
++int hakios_drm_iova(int fd, uint32_t handle, uint64_t *address);
+ 
+diff --git a/darwin/tools/mkimage26.py b/darwin/tools/mkimage26.py
+index e6d11e6..7ff480e 100644
+--- a/darwin/tools/mkimage26.py
++++ b/darwin/tools/mkimage26.py
+@@ -40,2 +40,3 @@ import uuid
+ import sys
++from functools import lru_cache
+ from concurrent.futures import ThreadPoolExecutor
+@@ -57,2 +58,35 @@ IMAGE_ROOT = 'hakios'                            # where stage0 mounts the small
+ STAGE0 = os.environ.get('STAGE0') or OBJ + '/stage0'
++VIRTUAL_FILES = {}
++NTFS_FORBIDDEN = '<>:|?*'
++
++
++def ntfs_safe_path(path):
++    parts = []
++    for part in path.split('/'):
++        part = ''.join('_' if char in NTFS_FORBIDDEN else char for char in part)
++        parts.append(part.rstrip('. ') + '_' * (len(part) - len(part.rstrip('. '))))
++    return '/'.join(parts)
++
++
++@lru_cache(maxsize=3)
++def apfs_listing(path):
++    """Read a 7z -slt listing once; avoids repeated DrvFS walks of large APFS trees."""
++    entries = []
++    fields = {}
++    with open(path, encoding='utf-8', errors='surrogateescape') as stream:
++        for raw in stream:
++            line = raw.rstrip('\r\n')
++            if not line:
++                if fields.get('Path') and fields.get('Mode'):
++                    entries.append((fields['Path'], fields['Mode'][0], int(fields.get('Size') or 0),
++                                    fields.get('Symbolic Link', '')))
++                fields = {}
++            elif ' = ' in line:
++                key, value = line.split(' = ', 1)
++                if key in ('Path', 'Mode', 'Size', 'Symbolic Link'):
++                    fields[key] = value
++    if fields.get('Path') and fields.get('Mode'):
++        entries.append((fields['Path'], fields['Mode'][0], int(fields.get('Size') or 0),
++                        fields.get('Symbolic Link', '')))
++    return entries
+ 
+@@ -258,2 +292,31 @@ def selection(minimal):
+     chosen = []
++    root_listing = os.environ.get('ROOTFS_LISTING')
++    cryptex_os_listing = os.environ.get('CRYPTEX_OS_LISTING')
++    cryptex_app_listing = os.environ.get('CRYPTEX_APP_LISTING')
++    if root_listing and cryptex_os_listing and cryptex_app_listing:
++        for rel, kind, size, _target in apfs_listing(root_listing):
++            if kind != '-' or rel.endswith(A2S):
++                continue
++            src = os.path.join(ROOT, rel)
++            dest = rel
++            if dest.startswith(sel.STAGED_APPS):
++                dest = 'Applications/' + dest[len(sel.STAGED_APPS):]
++            elif dest.startswith('private/var/'):
++                continue
++            if sel.wanted_file(dest, size) or dest in kept_files or \
++                    (METAL and dest.endswith('.metallib') and not dest.startswith(METAL_LEFT_OUT)) or \
++                    (METAL and flash_resource(sel, dest)):
++                if ntfs_safe_path(dest) != dest:
++                    safe_rel = ntfs_safe_path(rel)
++                    VIRTUAL_FILES[dest] = (rel, os.path.join(ROOT, safe_rel), size)
++                else:
++                    chosen.append((dest, src))
++        for sub, listing, prefix, skip in (
++                ('os', cryptex_os_listing, 'System/Cryptexes/OS/',
++                 ('System/Library/Caches/com.apple.dyld/', 'System/DriverKit/')),
++                ('app', cryptex_app_listing, 'System/Cryptexes/App/', ())):
++            for rel, kind, _size, _target in apfs_listing(listing):
++                if kind == '-' and not rel.endswith(A2S) and not rel.startswith(skip):
++                    chosen.append((prefix + rel, os.path.join(I, 'cryptex', sub, rel)))
++        return chosen
+     for dp, dn, fns in os.walk(ROOT):
+@@ -297,2 +360,20 @@ def english_lprojs():
+     made = 0
++    root_listing = os.environ.get('ROOTFS_LISTING')
++    if root_listing:
++        for rel, kind, _size, _target in apfs_listing(root_listing):
++            if kind != 'd' or not rel.endswith('.lproj'):
++                continue
++            name = os.path.basename(rel)
++            if name[:-len('.lproj')] not in keep:
++                continue
++            if rel.startswith('private/var/staged_system_apps/'):
++                rel = 'Applications/' + rel[len('private/var/staged_system_apps/'):]
++            elif rel.startswith('private/var/'):
++                continue
++            bundle = os.path.join(WORK, os.path.dirname(rel))
++            dst = os.path.join(WORK, rel)
++            if os.path.isdir(bundle) and not os.path.lexists(dst):
++                os.makedirs(dst)
++                made += 1
++        return made
+     for dp, dn, fns in os.walk(ROOT):
+@@ -330,2 +411,10 @@ def links(minimal):
+     out = []
++    root_listing = os.environ.get('ROOTFS_LISTING')
++    if root_listing:
++        for rel, kind, _size, target in apfs_listing(root_listing):
++            if kind == 'l':
++                if minimal and '/' in rel and not rel.startswith(('usr/lib/', 'System/Library/Frameworks/')):
++                    continue
++                out.append((rel, device_target(target)))
++        return out
+     for dp, dn, fns in os.walk(ROOT):
+@@ -525,2 +614,13 @@ def main():
+         chosen = [(rel, src) for rel, src in chosen if not pruned(rel)]
++        for rel in list(VIRTUAL_FILES):
++            if pruned(rel):
++                del VIRTUAL_FILES[rel]
++    if os.environ.get('ROOTFS_LISTING'):
++        missing = [(rel, src) for rel, src in chosen if not os.path.isfile(src)]
++        if missing:
++            raise SystemExit(f'mkimage26: {len(missing)} selected source files missing; first: {missing[:5]}')
++        wrong_virtual = [(rel, src) for rel, (_original, src, size) in VIRTUAL_FILES.items()
++                         if not os.path.isfile(src) or os.path.getsize(src) != size]
++        if wrong_virtual:
++            raise SystemExit(f'mkimage26: {len(wrong_virtual)} virtual source files missing or wrong; first: {wrong_virtual[:5]}')
+     with ThreadPoolExecutor(os.cpu_count()) as pool:
+@@ -616,3 +716,26 @@ def main():
+           f'.lproj directories, cache from {CACHE}')
+-    subprocess.run([sys.executable, APFS, '-z', '-o', out[0], 'System=' + WORK], check=True)
++    manifest = os.environ.get('SYSTEM_MANIFEST')
++    if VIRTUAL_FILES:
++        if not manifest:
++            raise SystemExit('mkimage26: SYSTEM_MANIFEST required for APFS names unavailable on the host filesystem')
++        wanted = {original.encode('utf-8', 'surrogateescape') for original, _src, _size in VIRTUAL_FILES.values()}
++        metadata = {}
++        with open(manifest, 'rb') as stream:
++            for raw in stream:
++                fields = raw.rstrip(b'\n').split(b'\t')
++                if len(fields) >= 4 and fields[3] in wanted:
++                    metadata[fields[3]] = fields[:3]
++        virtual_manifest = os.path.join(I, 'system-with-virtual.manifest')
++        shutil.copyfile(manifest, virtual_manifest)
++        with open(virtual_manifest, 'ab') as stream:
++            for dest, (original, source, expected_size) in sorted(VIRTUAL_FILES.items()):
++                original_key = original.encode('utf-8', 'surrogateescape')
++                if original_key not in metadata or os.path.getsize(source) != expected_size:
++                    raise SystemExit(f'mkimage26: missing or wrong source for {dest}: {source}')
++                fields = metadata[original_key] + [dest.encode('utf-8', 'surrogateescape'), os.fsencode(source)]
++                stream.write(b'\t'.join(fields) + b'\n')
++        manifest = virtual_manifest
++        print(f'mkimage26: {len(VIRTUAL_FILES)} APFS names supplied from host-safe files')
++    volume = 'System=' + WORK + (',manifest=' + manifest if manifest else '')
++    subprocess.run([sys.executable, APFS, '-z', '-o', out[0], volume], check=True)
+     if os.path.getsize(out[0]) > 0xffffffff:
+diff --git a/darwin/userland/root26-darwin.sh b/darwin/userland/root26-darwin.sh
+index 5cb1421..4a86375 100644
+--- a/darwin/userland/root26-darwin.sh
++++ b/darwin/userland/root26-darwin.sh
+@@ -212,2 +212,3 @@ cat > "$T/etc/inject.conf" <<'CONF'
+ /hakios/lib/libhakios-statusbar.dylib @apps
++/hakios/lib/libhakios-statusbar.dylib backboardd
+ /hakios/lib/libhakios-tweaks.dylib Preferences
+diff --git a/darwin/userland/uncaught.c b/darwin/userland/uncaught.c
+index bf2cf89..ce6cbc4 100644
+--- a/darwin/userland/uncaught.c
++++ b/darwin/userland/uncaught.c
+@@ -80,18 +80,25 @@ uncaught(id exception)
+  * NSURL's documented answer to a nil path is to throw, so no correct caller reaches this -- it only changes
+- * the crashing case. (The two-argument init is what +fileURLWithPath: and the one-argument init reach.)
++ * the crashing case. Hook both initializer selectors: Darwin 27's backboardd reaches the one-argument
++ * -initFileURLWithPath: directly, as the device exception text confirms.
+  */
+ static id (*original_file_url)(id, SEL, id, BOOL);
++static id (*original_file_url_simple)(id, SEL, id);
++static int told_nil_path;
+ 
+ static id
+-file_url_with_path(id self, SEL selector, id path, BOOL is_directory)
++nil_file_url(id self)
+ {
+-	static int told;
++	if (!told_nil_path) {
++		told_nil_path = 1;
++		say("hakios: %s: a file URL from a nil path given nil, not an exception\n", getprogname());
++	}
++	((void (*)(id, SEL))objc_msgSend)(self, sel_registerName("release"));
++	return nil;
++}
+ 
++static id
++file_url_with_path(id self, SEL selector, id path, BOOL is_directory)
++{
+ 	if (path == nil) {
+-		if (!told) {
+-			told = 1;
+-			say("hakios: %s: a file URL from a nil path given nil, not an exception (App Intents)\n", getprogname());
+-		}
+-		((void (*)(id, SEL))objc_msgSend)(self, sel_registerName("release"));
+-		return nil;
++		return nil_file_url(self);
+ 	}
+@@ -100,2 +107,11 @@ file_url_with_path(id self, SEL selector, id path, BOOL is_directory)
+ 
++static id
++file_url_with_path_simple(id self, SEL selector, id path)
++{
++	if (path == nil) {
++		return nil_file_url(self);
++	}
++	return original_file_url_simple(self, selector, path);
++}
++
+ __attribute__((constructor))
+@@ -106,2 +122,3 @@ uncaught_init(void)
+ 	Method m = url != Nil ? class_getInstanceMethod(url, sel_registerName("initFileURLWithPath:isDirectory:")) : NULL;
++	Method simple = url != Nil ? class_getInstanceMethod(url, sel_registerName("initFileURLWithPath:")) : NULL;
+ 
+@@ -112,2 +129,9 @@ uncaught_init(void)
+ 	}
++	if (simple != NULL) {
++		original_file_url_simple = (id (*)(id, SEL, id))method_getImplementation(simple);
++		method_setImplementation(simple, (IMP)file_url_with_path_simple);
++	}
++	if (strcmp(getprogname(), "backboardd") == 0) {
++		say("hakios: backboardd: exception handler and NSURL nil-path guards installed\n");
++	}
+ }
+diff --git a/drivers/board/adreno.c b/drivers/board/adreno.c
+index 1ebc7a6..1965ee0 100644
+--- a/drivers/board/adreno.c
++++ b/drivers/board/adreno.c
+@@ -3627,6 +3627,12 @@ hakios_gpu_map(uint64_t address, uint64_t phys, bool read_only)
+ 
+-void
+-hakios_gpu_mapped(void)
++int
++hakios_gpu_mapped(uint64_t address, uint64_t size,
++    bool (*owner)(void *, uint64_t, uint64_t), void *owner_ctx)
+ {
++	(void)address;
++	(void)size;
++	(void)owner;
++	(void)owner_ctx;
+ 	space_commit(&core_space);
++	return true;
+ }
+@@ -3794,4 +3800,8 @@ hakios_gpu_worked(uint64_t *microseconds, uint32_t *submissions, uint32_t by[7])
+ uint32_t
+-hakios_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t count)
++hakios_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t count,
++    uint64_t (*bo_address)(void *, uint32_t), void *bo_context, uint32_t bo_count)
+ {
++	(void)bo_address;
++	(void)bo_context;
++	(void)bo_count;
+ 	uint32_t wanted, room = 0;
+@@ -4361,2 +4371,32 @@ hakios_display_scan_start(void)
+ 	}
++	/*
++	 * The scan counter belongs to the MDP timing path, not the register bus. The boot firmware
++	 * may leave the MDSS AHB interface accessible while gating both the pixel and MDP branches.
++	 * Linux's SM6115 DISPCC clock table identifies these CBCRs at 0x2004 and 0x2008. Keep the
++	 * firmware's RCG/PLL programming intact; only request the two branches needed by the active
++	 * display pipeline and verify that each actually ungates before reading INTF counters.
++	 */
++	if (DISPCC_MDSS_MDP_CBCR == 0 || DISPCC_MDSS_PCLK0_CBCR == 0) {
++		return false;
++	}
++	clock = rd(dispcc.base + DISPCC_MDSS_MDP_CBCR);
++	if (!(clock & CBCR_ENABLE) || (clock & CBCR_OFF)) {
++		wr(dispcc.base + DISPCC_MDSS_MDP_CBCR, clock | CBCR_ENABLE);
++		sleep_ms(10);
++		clock = rd(dispcc.base + DISPCC_MDSS_MDP_CBCR);
++		if (!(clock & CBCR_ENABLE) || (clock & CBCR_OFF)) {
++			printf("adreno: display: MDP clock did not start (CBCR %#x)\n", clock);
++			return false;
++		}
++	}
++	clock = rd(dispcc.base + DISPCC_MDSS_PCLK0_CBCR);
++	if (!(clock & CBCR_ENABLE) || (clock & CBCR_OFF)) {
++		wr(dispcc.base + DISPCC_MDSS_PCLK0_CBCR, clock | CBCR_ENABLE);
++		sleep_ms(10);
++		clock = rd(dispcc.base + DISPCC_MDSS_PCLK0_CBCR);
++		if (!(clock & CBCR_ENABLE) || (clock & CBCR_OFF)) {
++			printf("adreno: display: DSI pixel clock did not start (CBCR %#x)\n", clock);
++			return false;
++		}
++	}
+ 	disp_intf = (struct block){ "intf1", display->intf_page, 0x1000 };
+@@ -4368,2 +4408,637 @@ hakios_display_scan_start(void)
+ 
++/* The inherited video plane is opaque on gta4l. Keep the loader's mixer
++ * programming. SM6115 DISPCC also needs byte, byte interface and escape
++ * clocks for DSI (Linux drivers/clk/qcom/dispcc-sm6115.c). No PLL changes. */
++static struct block gta_lm = { "sm6115 lm0", 0x05e45000, 0x1000 };
++static vm_offset_t gta_ctl, gta_mdp, gta_vig;
++enum gta_phase { GTA_OFF, GTA_MAPPED, GTA_READY, GTA_LIVE, GTA_BLOCKED };
++static enum gta_phase gta_phase;
++static unsigned gta_attempts;
++/* gta4l-live.dts mdss_mdp requests both vsync_clk and lut_clk.
++ * Keep the two independent of DSI byte/escape and MDP core gates. */
++static const unsigned gta_display_branch[] = { 0x2024, 0x2028, 0x202c, 0x2020, 0x2018 };
++#define GTA_BRANCHES (sizeof(gta_display_branch) / sizeof(gta_display_branch[0]))
++static unsigned gta_owned;
++/* gta4l-live.dts sde-kms gcc_bus and throttle_clk, gcc-sm6115.c */
++static const struct { unsigned request, status, bit; } gta_bus[] = {
++	{ 0x17020, 0x17020, 1 }, { 0x7900c, 0x17064, 1u << 5 }
++};
++static unsigned gta_bus_owned;
++static bool gta_bound, gta_routed;
++static vm_offset_t gta_mux;
++static uint32_t gta_old_mux;
++
++static bool gta_rate_owned;
++static bool gta_rate(uint32_t khz);
++void hakios_gta_restore(void);
++void
++hakios_gta_restore(void)
++{
++	if (gta_ctl && !rd(gta_ctl + 0x18) && (gta_bound || gta_routed) && rd(gta_ctl) == 0x01000002 &&
++	    rd(gta_ctl + 0xf4) == 2 && rd(gta_mux) == (gta_old_mux & ~15u)) {
++		if (gta_routed) {
++			wr(gta_mux, gta_old_mux);
++		}
++		if (gta_bound) {
++			wr(gta_ctl + 0xf4, 0);
++		}
++		wr(gta_ctl + 0x110, 2);
++		wr(gta_ctl + 0x18, 0x80020000);
++	}
++	gta_bound = gta_routed = false;
++	gta_ctl = gta_vig = 0;
++	gta_phase = GTA_OFF;
++	gta_attempts = 0;
++	for (unsigned n = GTA_BRANCHES; n > 0; n--) {
++		if (gta_owned & (1u << (n - 1))) {
++			vm_offset_t r = dispcc.base + gta_display_branch[n - 1];
++			wr(r, rd(r) & ~CBCR_ENABLE);
++		}
++	}
++	gta_owned = 0;
++	for (unsigned i = 2; i > 0; i--) {
++		if (gta_bus_owned & (1u << (i-1))) {
++			vm_offset_t r = gcc.base + gta_bus[i-1].request;
++			wr(r, rd(r) & ~gta_bus[i-1].bit);
++		}
++	}
++	gta_bus_owned = 0;
++	if (gta_rate_owned && gta_rate(0)) {
++		gta_rate_owned = false;
++	}
++}
++
++/* SM6115 uses an intentless RPM GLINK edge. Never zero firmware
++ * indices or take a nonempty ring. The handoff supported here is the
++ * matched gta4l firmware transaction on the already open rpm_requests
++ * channel, with a single AP writer and no other RPM client in XNU. */
++struct gta_ring { vm_offset_t base; uint32_t len, at; };
++static struct gta_ring gta_tx, gta_rx;
++static uint32_t gta_msg;
++static uint32_t
++gta_word(struct gta_ring q, uint32_t off)
++{
++	return rd(q.base + 8 + (q.at + off) % q.len);
++}
++
++static bool
++gta_rpm_channels(vm_offset_t base)
++{
++	vm_offset_t toc = base + 0x6f00;
++	if (!base || rd(toc) != 0x67727430) {
++		return false;
++	}
++	uint32_t count = rd(toc+4), seen = 0;
++	if (count > 20) {
++		return false;
++	}
++	uint32_t lo = 0, hi = 0;
++	for (unsigned i = 0; i < count; i++) {
++		vm_offset_t ent = toc + 8 + 12*i;
++		uint32_t id = rd(ent), off = rd(ent+4), len = rd(ent+8);
++		uint32_t bit = id == 0x61703272 ? 1 : id == 0x72326170 ? 2 : 0;
++		if (!bit) {
++			continue;
++		}
++		if ((seen & bit) || (off & 3) || (len & 7) || len < 64 ||
++		    off > 0x6ef8 || len > 0x6ef8 - off ||
++		    (seen && off < hi && off + 8 + len > lo)) {
++			return false;
++		}
++		lo = off;
++		hi = off + 8 + len;
++		uint32_t tail = rd(base+off), head = rd(base+off+4);
++		printf("sm6115: RPM %s offset=%#x size=%#x tail=%#x head=%#x\n",
++		    bit == 1 ? "tx" : "rx", off, len, tail, head);
++		if (head >= len || tail >= len || ((tail | head) & 7)) {
++			return false;
++		}
++		if (head != tail) {
++			return false;
++		}
++		struct gta_ring *q = bit == 1 ? &gta_tx : &gta_rx;
++		q->base = base+off;
++		q->len = len;
++		q->at = head;
++		seen |= bit;
++	}
++	return seen == 3;
++}
++
++static bool
++gta_ack(struct gta_ring rx, uint32_t msg)
++{
++	/* Exactly one unfragmented RPM req response with only the msg# KVP.
++	 * An error KVP, mismatched sequence or another channel is not ours. */
++	return gta_word(rx,0) == 0x20009 && gta_word(rx,8) == 20 &&
++	    !gta_word(rx,12) && gta_word(rx,16) == 0x716572 && gta_word(rx,20) == 12 &&
++	    gta_word(rx,24) == 0x2367736d && gta_word(rx,28) == 4 && gta_word(rx,32) == msg;
++}
++
++static bool
++gta_handoff(struct gta_ring tx, struct gta_ring rx)
++{
++	if (tx.len != 0x6f8 || rx.len != 0x6f8 || tx.at < 56 || rx.at < 40) {
++		return false;
++	}
++	struct gta_ring last = tx;
++	last.at -= 56;
++	struct gta_ring response = rx;
++	response.at -= 40;
++	uint32_t msg = gta_word(last,24);
++	if (gta_word(last,0) != 0x10009 || gta_word(last,8) != 40 ||
++	    gta_word(last,12) || gta_word(last,16) != 0x716572 || gta_word(last,20) != 32 ||
++	    !msg || !gta_ack(response,msg)) {
++		printf("sm6115: incompatible RPM handoff tx=%#x/%u rx=%#x/%u\n",
++		    gta_word(last,0), gta_word(last,8), gta_word(response,0), gta_word(response,8));
++		return false;
++	}
++	if (gta_msg) {
++		return gta_msg == msg;
++	}
++	/* Only inherit this known boot handoff. Check both OPENs and
++	 * the actual MM clock resource. Do not replace a prior rate. */
++	if (tx.at != 0x5d8 || rx.at != 0x368 || msg != 20) {
++		return false;
++	}
++	for (unsigned side = 0; side < 2; side++) {
++		struct gta_ring q = side ? rx : tx;
++		uint32_t end = q.at, id = (side+1) << 16;
++		bool open = false, mm = false;
++		for (q.at = 0; q.at+8 <= end; q.at += 8) {
++			uint32_t word = gta_word(q,0);
++			if (word == (id|2) && q.at+24 <= end && gta_word(q,8)==0x5f6d7072 &&
++			    gta_word(q,12)==0x75716572 && gta_word(q,16)==0x73747365) {
++				open = true;
++			}
++			if (word == (id|3)) {
++				open = false;
++			}
++			if (!side && q.at+56 <= end && word == (id|9) && gta_word(q,16)==0x716572 &&
++			    gta_word(q,28)==0 && gta_word(q,32)==0x69786d6d && gta_word(q,36)==1) {
++				if (gta_word(q,44)==0x7a484b) {
++					return false;
++				}
++				mm = gta_word(q,44)==0x78616d;
++			}
++		}
++		if (!open || (!side && !mm)) {
++			return false;
++		}
++	}
++	gta_msg = msg;
++	return true;
++}
++
++static bool
++gta_rate(uint32_t khz)
++{
++	static struct block rpm = { "rpm msg ram", 0x045f0000, 0x7000 };
++	static struct block apcs = { "apcs ipc", 0x0f111000, 0x1000 };
++	need(&rpm);
++	if (!gta_rpm_channels(rpm.base) || !gta_handoff(gta_tx,gta_rx)) {
++		return false;
++	}
++	need(&apcs);
++	if (!apcs.base || rd(gta_tx.base) != gta_tx.at || rd(gta_rx.base+4) != gta_rx.at ||
++	    rd(gta_tx.base+4) != gta_tx.at || rd(gta_rx.base) != gta_rx.at) {
++		return false;
++	}
++	/* qcom_glink_native, smd-rpm and icc-rpm-clocks: active MMAXI 1. */
++	uint32_t packet[] = { 0x10009, 0, 40, 0, 0x716572, 32, ++gta_msg, 0,
++	    0x69786d6d, 1, 12, 0x7a484b, 4, khz };
++	for (unsigned i = 0; i < sizeof(packet)/sizeof(packet[0]); i++) {
++		wr(gta_tx.base+8+(gta_tx.at+4*i)%gta_tx.len, packet[i]);
++	}
++	hakios_barrier();
++	uint32_t next = (gta_tx.at+sizeof(packet))%gta_tx.len;
++	wr(gta_tx.base+4, next);
++	hakios_barrier();
++	wr(apcs.base+8, 1);
++	unsigned n;
++	for (n=0; n<500 && rd(gta_rx.base+4)==gta_rx.at; n++) {
++		sleep_us(100);
++	}
++	hakios_barrier();
++	uint32_t head = rd(gta_rx.base+4);
++	bool ok = head == (gta_rx.at+40)%gta_rx.len && gta_ack(gta_rx,gta_msg) &&
++	    rd(gta_tx.base)==next;
++	printf("sm6115: MMRT %u kHz msg=%u consumed=%u rx=%#x ack=%u\n",
++	    khz, gta_msg, rd(gta_tx.base)==next, head, ok);
++	if (ok) {
++		hakios_barrier();
++		wr(gta_rx.base,head);
++	}
++	return ok;
++}
++
++static bool
++gta_display_clocks(void)
++{
++	if (!gcc.base) {
++		return false;
++	}
++	/* One 16-byte MDP port. 1304 x 2034 total timing at 60 Hz, 4 B/px. */
++	if ((rd(gcc.base+0x17020) & CBCR_OFF) && !gta_rate_owned) {
++		gta_rate_owned = gta_rate((1304u*2034u*60u*4u+15999u)/16000u);
++	}
++	uint32_t before[2];
++	for (unsigned i = 0; i < 2; i++) {
++		vm_offset_t r = gcc.base + gta_bus[i].request;
++		uint32_t old = before[i] = rd(r);
++		if (!(old & gta_bus[i].bit)) {
++			wr(r, old | gta_bus[i].bit);
++			gta_bus_owned |= 1u << i;
++		}
++	}
++	bool ready = true;
++	for (unsigned i = 0; i < 2; i++) {
++		vm_offset_t r = gcc.base + gta_bus[i].request, st = gcc.base + gta_bus[i].status;
++		for (unsigned j = 0; j < 100 && (rd(st) & CBCR_OFF); j++) {
++			sleep_us(10);
++		}
++		printf("sm6115: GCC bus %#x old=%#x state=%#x\n", gta_bus[i].status, before[i], rd(st));
++		if (!(rd(r) & gta_bus[i].bit) || (rd(st) & CBCR_OFF)) {
++			ready = false;
++		}
++	}
++	if (!ready) {
++		printf("sm6115: MMRT clock unavailable, releasing owned votes\n");
++		hakios_gta_restore();
++		return false;
++	}
++	for (unsigned i = 0; i < GTA_BRANCHES; i++) {
++		vm_offset_t r = dispcc.base + gta_display_branch[i];
++		uint32_t old = rd(r);
++		if (!(old & CBCR_ENABLE)) {
++			wr(r, old | CBCR_ENABLE);
++			gta_owned |= 1u << i;
++		}
++		for (unsigned j = 0; j < 100 && (rd(r) & CBCR_OFF); j++) {
++			sleep_us(10);
++		}
++		uint32_t state = rd(r);
++		printf("sm6115: DISPCC branch %#x %#x -> %#x\n", gta_display_branch[i], old, state);
++		if ((state & (CBCR_OFF | CBCR_ENABLE)) != CBCR_ENABLE) {
++			hakios_gta_restore();
++			return false;
++		}
++	}
++	return true;
++}
++
++static void
++gta_mixer(vm_offset_t ctl, vm_offset_t mdp, uint32_t size)
++{
++	need(&gta_lm);
++	vm_offset_t lm = gta_lm.base;
++	if (!lm || rd(lm + 4) != size || rd(ctl) != 0x01000002 || rd(ctl + 0x18)) {
++		return;
++	}
++	gta_ctl = ctl;
++	gta_mdp = mdp;
++	uint32_t op = rd(lm + 0x20), alpha = rd(lm + 0x24);
++	printf("sm6115: LM0 op=%#x alpha=%#x border=%#x/%#x\n", op, alpha, rd(lm+8), rd(lm+12));
++	gta_phase = GTA_MAPPED;
++}
++
++/* DPU6 CTL_SW_RESET is the encoder's timeout recovery, not a display
++ * power cycle. Never clear a pending transaction inherited from firmware.
++ * Only our first full commit may recover, after three real video periods. */
++static bool
++gta_latch(vm_offset_t ctl, uint32_t mask)
++{
++	wr(ctl + 0x110, 2);
++	wr(ctl + 0x18, mask);
++	for (unsigned n = 0; n < 520; n++) {
++		if (!(rd(ctl + 0x18) & mask)) {
++			return true;
++		}
++		sleep_us(100);
++	}
++	return !(rd(ctl + 0x18) & mask);
++}
++
++static bool
++gta_recover(vm_offset_t ctl, vm_offset_t vig, vm_offset_t intf, uint32_t mask, uint32_t start)
++{
++	if (mask != 0x80020041 || rd(ctl + 0x18) != mask) {
++		return false;
++	}
++	/* Early boot delays may finish before the third frame boundary.
++	 * Use the scan counter, with a bounded grace period for late latches. */
++	for (unsigned i = 0; i < 520 && rd(intf + 0xac) - start < 3; i++) {
++		if (rd(ctl + 0x18) != mask) {
++			return !rd(ctl + 0x18);
++		}
++		sleep_us(100);
++	}
++	uint32_t elapsed = rd(intf + 0xac) - start;
++	uint32_t reset = rd(ctl + 0x30), wb = rd(ctl + 0xec), dsc = rd(ctl + 0xe8);
++	if ((reset & 1) || rd(ctl + 0x14) || rd(ctl + 0xf4) != 2 || rd(ctl) != 0x01000002 ||
++	    (rd(intf + 0x25c) & 15) || rd(intf) != 1 || elapsed < 3 ||
++	    rd(vig + 0x14) != 0x5c000000 || wb || dsc || rd(ctl + 0x18) != mask) {
++		printf("sm6115: CTL deferred frames=%u reset=%#x wb=%#x dsc=%#x pending=%#x vig=%#x\n",
++		    elapsed, reset, wb, dsc, rd(ctl + 0x18), rd(vig + 0x14));
++		return !rd(ctl + 0x18);
++	}
++	wr(ctl + 0x30, 1);
++	for (unsigned i = 0; i < 200 && (rd(ctl + 0x30) & 1); i++) {
++		sleep_us(10);
++	}
++	printf("sm6115: CTL recovery reset=%#x pending=%#x layer=%#x active=%#x\n",
++	    rd(ctl + 0x30), rd(ctl + 0x18), rd(ctl), rd(ctl + 0xf4));
++	if ((rd(ctl + 0x30) & 1) || rd(ctl + 0x18) || rd(ctl + 0x14) ||
++	    rd(vig + 0x14) != 0x5c000000 || rd(vig + 0x30) != 0x237ff ||
++	    (rd(ctl) && rd(ctl) != 0x01000002) || (rd(ctl + 0xf4) && rd(ctl + 0xf4) != 2)) {
++		return false;
++	}
++	wr(ctl, 0x01000002);
++	wr(ctl + 0xf4, 2);
++	wr(vig + 0x14, 0x5c000000);
++	return gta_latch(ctl, mask);
++}
++
++/* Downstream SDE CRTC timeout sequence, narrowed to the single gta4l
++ * VIG0 (XIN 0) video path. Only before the first transaction. */
++static bool
++gta_takeover(vm_offset_t ctl, vm_offset_t intf)
++{
++	static struct block vbif = { "sm6115 vbif", 0x05eb0000, 0x1000 };
++	uint32_t start = rd(intf + 0xac);
++	for (unsigned i = 0; i < 700 && rd(intf + 0xac) - start < 3; i++) {
++		if (!(rd(ctl + 0x30) & 1)) {
++			return true;
++		}
++		sleep_us(100);
++	}
++	need(&vbif);
++	if (!vbif.base || rd(intf + 0xac) - start < 3 || rd(intf) != 1 ||
++	    rd(ctl + 0x60) || rd(ctl + 0x18) || rd(ctl + 0x14) ||
++	    rd(ctl + 0xf4) != 2 || rd(ctl) != 0x01000002 || rd(ctl + 0xec) ||
++	    rd(ctl + 0xe8) || (rd(intf + 0x25c) & 15)) {
++		return false;
++	}
++	vm_offset_t halt = vbif.base + 0x200;
++	uint32_t old = rd(halt);
++	printf("sm6115: inherited reset=%#x XIN req=%#x ack=%#x\n", rd(ctl+0x30), old, rd(halt+4));
++	if ((old & 1) || !(rd(ctl + 0x30) & 1)) {
++		return !(rd(ctl + 0x30) & 1);
++	}
++	wr(ctl + 0x60, 1);
++	wr(halt, old | 1);
++	/* Qualcomm SDE sde_hw_get_halt_ctrl: CTRL0 requests in [15:0],
++	 * CTRL1 reports XIN idle in [31:16] on the tablet's VBIF. */
++	const uint32_t xin_idle = 1u << 16;
++	for (unsigned i = 0; i < 200 && !(rd(halt + 4) & xin_idle); i++) {
++		sleep_us(10);
++	}
++	uint32_t ack = rd(halt + 4);
++	bool idle = (ack & xin_idle) != 0;
++	printf("sm6115: XIN0 halt req=%#x ack=%#x\n", rd(halt), ack);
++	wr(halt, rd(halt) & ~1u);
++	start = rd(intf + 0xac);
++	for (unsigned i = 0; i < 450 && rd(intf + 0xac) == start; i++) {
++		sleep_us(50);
++	}
++	wr(ctl + 0x60, 0);
++	for (unsigned i = 0; i < 200 && (rd(ctl + 0x30) & 1); i++) {
++		sleep_us(10);
++	}
++	printf("sm6115: video takeover idle=%u reset=%#x pending=%#x layer=%#x\n",
++	    idle, rd(ctl+0x30), rd(ctl+0x18), rd(ctl));
++	return idle && !(rd(ctl + 0x30) & 1) && !rd(ctl + 0x60) &&
++	    !rd(ctl + 0x18) && rd(ctl) == 0x01000002 && rd(ctl + 0xf4) == 2 &&
++	    rd(gta_vig + 0x14) == 0x5c000000 && rd(gta_vig + 0x30) == 0x237ff;
++}
++
++/* Commit the already mapped GOP, not an IOSurface or an arbitrary
++ * physical address. DPU6 CTL0 commits VIG0 with INTF1 at frame start.
++ * No writes if ownership has changed or another commit is pending. */
++static bool
++gta_commit(unsigned frame)
++{
++	vm_offset_t ctl = gta_ctl, vig = gta_vig;
++	if (!ctl || !vig || rd(ctl) != 0x01000002 || rd(ctl + 0x18)) {
++		return false;
++	}
++	vm_offset_t clk = gta_mdp + 0x2ac;
++	uint32_t was = rd(clk);
++	if (!(was & 1)) {
++		wr(clk, was | 1);
++		sleep_us(50);
++	}
++	bool ok = false;
++	if ((rd(clk) & 1) && rd(vig + 0x14) == 0x5c000000 && rd(vig + 0x30) == 0x237ff &&
++	    rd(vig + 0xc) == 0x07d004b0 && (rd(vig + 0x24) & 0xffff) == 4800 &&
++	    !rd(ctl + 0x18) && rd(ctl) == 0x01000002) {
++		/* DPU 6.3 has one LM/PP and one DSI output. Commit the
++		 * complete CTL/LM/pipe/interface path together at handoff.
++		 * Only acquire unassigned routes. Never take over another path. */
++		vm_offset_t mux = disp_intf.base + display->intf_at + 0x25c;
++		uint32_t top = rd(ctl + 0x14), active = rd(ctl + 0xf4), input = rd(mux);
++		if (!frame) {
++			vm_offset_t intf = disp_intf.base + display->intf_at;
++			printf("sm6115: INTF en=%#x status=%#x tpg=%#x test=%#x color=%#x cfg2=%#x\n",
++			    rd(intf), rd(intf+0x26c), rd(intf+0x100), rd(intf+0x54), rd(intf+0x44), rd(intf+0x60));
++			printf("sm6115: CTL top=%#x active=%#x mux=%#x\n", top, active, input);
++		}
++		if ((top & (1u << 17)) || (active && active != 2) ||
++		    ((input & 15) && (input & 15) != 15) ||
++		    (frame && (active != 2 || (input & 15)))) {
++			goto release_clock;
++		}
++		if ((rd(ctl + 0x30) & 1) &&
++		    (frame || !gta_takeover(ctl, disp_intf.base + display->intf_at))) {
++			goto release_clock;
++		}
++		if (!frame) {
++			gta_mux = mux;
++			gta_old_mux = input;
++			if ((input & 15) == 15) {
++				wr(mux, input & ~15u);
++				gta_routed = true;
++			}
++			if (!active) {
++				wr(ctl + 0xf4, 2);
++				gta_bound = true;
++			}
++		}
++		uint32_t mask = 0x80000001u | (frame ? 0 : (1u << 17) | (1u << 6));
++		wr(vig + 0x14, 0x5c000000);
++		vm_offset_t intf = disp_intf.base + display->intf_at;
++		uint32_t start = rd(intf + 0xac);
++		ok = gta_latch(ctl, mask);
++		if (!ok && !frame) {
++			ok = gta_recover(ctl, vig, intf, mask, start);
++		}
++	}
++release_clock:
++	if (!(was & 1)) {
++		wr(clk, was);
++	}
++	return ok;
++}
++
++/* Collect a full post-commit frame at both boundaries. Do not disturb
++ * counters owned by firmware. A zero signature without STATUS is invalid. */
++/* A mapped GOP says nothing about the availability of the fetch path.
++ * Do not submit a delta until a complete transaction crossed a frame
++ * boundary. A pending transaction must never be overwritten. */
++static bool
++gta_submit(vm_offset_t intf)
++{
++	if (gta_phase == GTA_MAPPED) {
++		if (!gta_display_clocks()) {
++			gta_phase = GTA_BLOCKED;
++			return false;
++		}
++		gta_phase = GTA_READY;
++	}
++	if (gta_phase != GTA_READY && gta_phase != GTA_LIVE) {
++		return false;
++	}
++	if (rd(gta_ctl + 0x18) || (rd(gcc.base + 0x17020) & CBCR_OFF) ||
++	    (rd(gcc.base + 0x17064) & CBCR_OFF)) {
++		gta_phase = GTA_BLOCKED;
++		return false;
++	}
++	bool full = gta_phase != GTA_LIVE;
++	if (!gta_commit(full ? 0 : 1)) {
++		gta_phase = GTA_BLOCKED;
++		return false;
++	}
++	uint32_t last = rd(intf + 0xac);
++	for (unsigned n = 0; n < 380; n++) {
++		uint32_t delta = rd(intf + 0xac) - last;
++		if (delta && delta < 0x80000000u && !(rd(gta_ctl+0x30) & 1) &&
++		    !rd(gta_ctl+0x18) && rd(intf) == 1) {
++			gta_phase = GTA_LIVE;
++			return true;
++		}
++		sleep_us(100);
++	}
++	gta_phase = GTA_BLOCKED;
++	return false;
++}
++
++bool hakios_gta_presented(unsigned frame);
++bool
++hakios_gta_presented(unsigned frame)
++{
++	if (!gta_ctl || !scan_ready || !scan_video || !dispcc.base ||
++	    (rd(dispcc.base + DISPCC_MDSS_AHB_CBCR) & CBCR_OFF) || rd(gta_ctl) != 0x01000002) {
++		return false;
++	}
++	vm_offset_t intf = disp_intf.base + display->intf_at;
++	bool accepted = gta_submit(intf);
++	if (!gta_ctl || gta_attempts++ > 3) {
++		return accepted;
++	}
++	printf("sm6115: GOP commit frame=%u accepted=%u pending=%#x\n", frame, accepted, rd(gta_ctl + 0x18));
++	if (!accepted) {
++		return false;
++	}
++	vm_offset_t a = gta_lm.base + 0x310, b = intf + 0x180;
++	uint32_t old_a = rd(a), old_b = rd(b);
++	printf("sm6115: timing h=%#x v=%#x active=%#x y=%#x..%#x\n", rd(intf + 8), rd(intf + 12),
++	    rd(intf + 0x3c), rd(intf + 0x1c), rd(intf + 0x24));
++	/* STATUS remains set on disabled counters after the last frame.
++	 * Preserve active owners and never count stale STATUS as a fresh sample. */
++	bool use_a = !(old_a & 0x100), use_b = !(old_b & 0x100);
++	if (use_a) {
++		wr(a, 1u << 10);
++		wr(a, 0x80000101);
++	}
++	if (use_b) {
++		wr(b, 1u << 10);
++		wr(b, 0x80000101);
++	}
++	uint32_t start = rd(intf + 0xac);
++	for (unsigned i = 0; i < 380 && rd(intf + 0xac) - start < 2; i++) {
++		sleep_us(100);
++	}
++	uint32_t ca = rd(a), cb = rd(b), sa = rd(a + 4), sb = rd(b + 4);
++	if (use_a) {
++		wr(a, 1u << 10);
++		wr(a, old_a & ~0x600u);
++	}
++	if (use_b) {
++		wr(b, 1u << 10);
++		wr(b, old_b & ~0x600u);
++	}
++	printf("sm6115: counters owned=%u/%u frames=%u\n", use_a, use_b, rd(intf + 0xac) - start);
++	printf("sm6115: frame=%u LM=%#x/%#x INTF=%#x/%#x irq=%#x cfg=%#x underflow=%#x\n",
++	    frame, ca, sa, cb, sb, rd(gta_mdp + 0x14), rd(intf + 4), rd(intf + 0x48));
++	return accepted;
++}
++
++/*
++ * SM6115 uses DPU 6.3. Resolve the inherited linear GOP plane from CTL0's
++ * mixer assignment, independently of flip support. The firmware DT gives
++ * MDP, CTL0, VIG0 and DMA0 offsets 0x1000, 0x2000, 0x5000 and 0x25000.
++ * dpu_hw_ctl.c assigns VIG0 and DMA0 shifts 0 and 18 in CTL_LAYER(0).
++ * Only the routed pipe may be inspected. Hold its clock during the reads.
++ */
++static bool
++sm6115_gop_alpha(uint32_t pa, uint32_t size, uint32_t pitch)
++{
++	static struct block top = { "sm6115 mdp", 0x05e01000, 0x1000 };
++	static struct block ctl = { "sm6115 ctl0", 0x05e02000, 0x1000 };
++	static struct block vig = { "sm6115 vig0", 0x05e05000, 0x1000 };
++	static struct block dma = { "sm6115 dma0", 0x05e25000, 0x1000 };
++	need(&top);
++	need(&ctl);
++	if (!top.base || !ctl.base) {
++		return false;
++	}
++	uint32_t layer = rd(ctl.base), v = layer & 7, d = (layer >> 18) & 7;
++	printf("sm6115: CTL0 layer=%#x flush=%#x\n", layer, rd(ctl.base + 0x18));
++	if ((v != 0) == (d != 0)) {
++		return false;
++	}
++	struct block *pipe = v ? &vig : &dma;
++	need(pipe);
++	if (!pipe->base) {
++		return false;
++	}
++	vm_offset_t clk = top.base + 0x2ac, src = pipe->base;
++	uint32_t bit = v ? 1u : 1u << 8, was = rd(clk);
++	if (!(was & bit)) {
++		wr(clk, was | bit);
++		sleep_us(50);
++		if (!(rd(clk) & bit)) {
++			wr(clk, was);
++			return false;
++		}
++	}
++	uint32_t dims = rd(src), xy = rd(src + 8), out = rd(src + 0xc), addr = rd(src + 0x14);
++	uint32_t stride = rd(src + 0x24) & 0xffff, fmt = rd(src + 0x30), unpack = rd(src + 0x34);
++	if (layer == 0x01000002 && addr == pa && dims == size && out == size && !xy && stride == pitch &&
++	    fmt == 0x237ff && unpack == 0x03020001 && !rd(src + 0x10)) {
++		gta_vig = src;
++		gta_mixer(ctl.base, top.base, size);
++	}
++	if (!(was & bit)) {
++		wr(clk, was);
++	}
++	printf("sm6115: %s addr=%#x size=%#x xy=%#x out=%#x stride=%u fmt=%#x unpack=%#x\n",
++	    pipe->name, addr, dims, xy, out, stride, fmt, unpack);
++	/* Linear interleaved RGB, no solid fill, 4 bytes per pixel, component 3 in byte 3. */
++	return rd(ctl.base) == layer && addr == pa && dims == size && out == size && !xy && stride == pitch &&
++	       !(fmt & ((3u << 30) | (1u << 22) | (3u << 19) | (1u << 15))) &&
++	       ((fmt >> 9) & 3) == 3 && (fmt & (1u << 8)) && (unpack >> 24) == 3;
++}
++
++bool hakios_gop_uses_alpha(uint64_t pa, uint32_t width, uint32_t height, uint32_t pitch);
++bool
++hakios_gop_uses_alpha(uint64_t pa, uint32_t width, uint32_t height, uint32_t pitch)
++{
++	const struct hakios_board *b = hakios_board();
++	return b && !strcmp(b->name, "gta4l") && b->display.intf == 0x05e6b800 &&
++	       pa == 0x5c000000 && width == 1200 && height == 2000 && pitch == 4800 &&
++	       hakios_display_scan_video() && !(rd(dispcc.base + DISPCC_MDSS_AHB_CBCR) & CBCR_OFF) &&
++	       sm6115_gop_alpha((uint32_t)pa, height << 16 | width, pitch);
++}
++
+ /* The panel interface's frame counter and the line it is reading out now (1 between frames). */
+diff --git a/drivers/board/backlight.c b/drivers/board/backlight.c
+index 1ff55cd..f8ffb4c 100644
+--- a/drivers/board/backlight.c
++++ b/drivers/board/backlight.c
+@@ -367,3 +367,3 @@ static uint32_t found_dma_control;
+ static bool
+-dcs_send(uint32_t raw)
++dcs_transfer(uint32_t raw, uint32_t packet, bool lp)
+ {
+@@ -375,2 +375,8 @@ dcs_send(uint32_t raw)
+ 	/* (`broken' is the caller's to look at: the run's end tries once more even so) */
++	if (packet) {
++		words[0] = packet;
++		words[1] = 0;
++		n = 2;
++		length = 4;
++	}
+ 	if (n == 0 || !dsi_reachable(true)) {
+@@ -387,3 +393,5 @@ dcs_send(uint32_t raw)
+ 		int_clear(INT_VIDEO_DONE);
+-		(void)int_wait(INT_VIDEO_DONE, 40000);
++		if (!int_wait(INT_VIDEO_DONE, 40000) && packet) {
++			return false;
++		}
+ 	} else {
+@@ -396,2 +404,6 @@ dcs_send(uint32_t raw)
+ 	}
++	if (packet & (1u << 29)) {
++		wr(dsi + 0x1d4, 1);
++		wr(dsi + 0x1d4, 0);
++	}
+ 	if (!found_known) {
+@@ -420,3 +432,3 @@ dcs_send(uint32_t raw)
+ 	dma_control = found_dma_control;
+-	wr(dsi + DSI_COMMAND_MODE_DMA_CTRL, (dma_control & ~(DMA_CTRL_BROADCAST | DMA_CTRL_LOW_POWER)) | DMA_CTRL_EMBEDDED);
++	wr(dsi + DSI_COMMAND_MODE_DMA_CTRL, (dma_control & ~(DMA_CTRL_BROADCAST | DMA_CTRL_LOW_POWER)) | DMA_CTRL_EMBEDDED | (lp ? DMA_CTRL_LOW_POWER : 0));
+ 	wr(dsi + DSI_DMA_CMD_LENGTH, length);
+@@ -434,2 +446,5 @@ dcs_send(uint32_t raw)
+ 	int_clear(INT_CMD_DMA_DONE);
++	if (packet) {
++		return sent && !(rd(dsi + DSI_INT_CTRL) & INT_ERROR);
++	}
+ 	if (!sent) {
+@@ -452,2 +467,62 @@ dcs_send(uint32_t raw)
+ 
++static bool
++dcs_send(uint32_t raw)
++{
++	return dcs_transfer(raw, 0, false);
++}
++
++/* gta4l-live.dts, mdss_dsi_nt36523_txd_inx_video: generic read 0x0a
++ * at HS, normal power state 0x9c. Qualcomm embedded short packets have
++ * LAST at bit 31 and BTA at bit 29. RDBK_DATA0 is in network order. */
++static int
++gta_panel_status(bool link)
++{
++	/* Second DT status command: DCS read AB, two response bytes. */
++	if (!dcs_transfer(0, link ? 0x80370002 : 0x80370001, false) ||
++	    !dcs_transfer(0, link ? 0xa00602ab : 0xa014000a, false)) {
++		say("backlight: gta4l power read not completed\n");
++		return -1;
++	}
++	for (unsigned i = 0; i < 500 && !(rd(dsi + 0x1d4) & 0xff0000); i++) {
++		delay(20);
++	}
++	uint32_t count = (rd(dsi + 0x1d4) >> 16) & 255, data = rd(dsi + 0x6c);
++	uint32_t type = data >> 24;
++	say("backlight: gta4l panel response count=%u data=%#x\n", count, data);
++	if (count != 4 || (rd(dsi + DSI_INT_CTRL) & INT_ERROR)) {
++		return -1;
++	}
++	if (link) {
++		return type == 0x22 || type == 0x12 ? (int)((data >> 8) & 65535) : -1;
++	}
++	if (type != 0x11 && type != 0x21) {
++		return -1;
++	}
++	return (data >> 16) & 255;
++}
++
++static void
++gta_resume_panel(void)
++{
++	int state = gta_panel_status(false);
++	/* Do not replay vendor settings, toggle GPIOs, or wake on a timeout.
++	 * Use only the final LP sleep-exit / display-on steps from the panel DT. */
++	if (state == 0x90) {
++		if (!dcs_transfer(0, 0x80050011, true)) {
++			return;
++		}
++		delay(100000);
++		state = gta_panel_status(false);
++	}
++	if (state == 0x98 && dcs_transfer(0, 0x80050029, true)) {
++		delay(20000);
++		state = gta_panel_status(false);
++	}
++	if (state == 0x9c) {
++		int status = gta_panel_status(true);
++		say("backlight: gta4l link status %d (expected 0)\n", status);
++	}
++	say("backlight: gta4l power state %d (expected 156)\n", state);
++}
++
+ /* ---- the light, followed ------------------------------------------------------------------------- */
+@@ -741,2 +816,6 @@ hakios_backlight_init(void)
+ 		}
++		if (!strcmp(profile.board, "gta4l") && profile.video_mode && profile.dsi == 0x05e94000 &&
++		    rd(dsi) == 0x20040001) {
++			gta_resume_panel();
++		}
+ 		say("backlight: dcs: the panel's brightness is ours: %u to %u, %u byte%s%s, %s mode\n", profile.raw_min,
+diff --git a/drivers/iokit/BoardGPU.cpp b/drivers/iokit/BoardGPU.cpp
+index f2ef688..1ca70e9 100644
+--- a/drivers/iokit/BoardGPU.cpp
++++ b/drivers/iokit/BoardGPU.cpp
+@@ -62,6 +62,10 @@ extern uint32_t gpu_va;                 /* boot-arg gpu_va: 0 as before, 1 descr
+ bool hakios_gpu_map(uint64_t address, uint64_t phys, bool read_only);
+-void hakios_gpu_mapped(void);
++/* 1: committed; 0: rejected before publication; -1: hardware may retain a
++ * translation. The latter must never return to a caller that unwires pages. */
++int hakios_gpu_mapped(uint64_t address, uint64_t size,
++    bool (*owner)(void *, uint64_t, uint64_t), void *owner_ctx);
+ bool hakios_gpu_unmap(uint64_t address, uint64_t size);
+ void hakios_gpu_to_memory(void * start, uint64_t size);
+-uint32_t hakios_gpu_submit(const uint64_t * addresses, const uint32_t * words, uint32_t count);
++uint32_t hakios_gpu_submit(const uint64_t * addresses, const uint32_t * words, uint32_t count,
++    uint64_t (*bo_address)(void *, uint32_t), void *bo_context, uint32_t bo_count);
+ extern uint32_t gpu_log;
+@@ -563,2 +567,3 @@ class HakiosGPUUserClient : public IOUserClient
+ 	struct gpu_buffer * buffer(uint32_t handle);
++	static uint64_t submitBOAddress(void *context, uint32_t index);
+ 	struct gpu_buffer * newBuffer(IOMemoryDescriptor * memory, uint64_t from, uint64_t size, uint32_t flags, uint32_t * handle,
+@@ -602,2 +607,15 @@ OSDefineMetaClassAndStructors(HakiosGPUUserClient, IOUserClient);
+ 
++struct gpu_submit_bo_context {
++	HakiosGPUUserClient *client;
++	const struct msm_gem_submit_bo *bos;
++};
++
++uint64_t
++HakiosGPUUserClient::submitBOAddress(void *context, uint32_t index)
++{
++	struct gpu_submit_bo_context *owner = static_cast<struct gpu_submit_bo_context *>(context);
++	struct gpu_buffer *b = owner->client->buffer(owner->bos[index].handle);
++	return b != NULL ? b->address : 0;
++}
++
+ /*
+@@ -1065,2 +1083,27 @@ HakiosGPUUserClient::buffer(uint32_t handle)
+ 
++struct gpu_map_owner {
++	IOMemoryDescriptor *memory;
++	uint64_t from, address, size, shift, length;
++};
++
++static bool
++gpuMapOwner(void *ctx, uint64_t address, uint64_t physical)
++{
++	struct gpu_map_owner *o = static_cast<struct gpu_map_owner *>(ctx);
++	if (o == NULL || o->memory == NULL || address < o->address ||
++	    address - o->address >= o->size || ((address - o->address) & 4095)) {
++		return false;
++	}
++	uint64_t offset = address - o->address;
++	uint64_t at = offset;
++	if (o->shift != 0 || o->length != 0) {
++		at = offset > o->shift ? offset - o->shift : 0;
++		if (o->length != 0 && at >= o->length) at = o->length - 1;
++	}
++	IOByteCount got = 0;
++	addr64_t expected = o->memory->getPhysicalSegment(o->from + at, &got, kIOMemoryMapperNone);
++	if (o->shift != 0 || o->length != 0) expected &= ~(addr64_t)4095;
++	return got != 0 && expected != 0 && expected == physical;
++}
++
+ /*
+@@ -1100,2 +1143,3 @@ HakiosGPUUserClient::newBuffer(IOMemoryDescriptor * memory, uint64_t from, uint6
+ 	}
++	struct gpu_map_owner owner = {memory, from, b->address, size, shift, length};
+ 	for (uint64_t offset = 0; offset < size && mapped; offset += 4096) {
+@@ -1121,7 +1165,19 @@ HakiosGPUUserClient::newBuffer(IOMemoryDescriptor * memory, uint64_t from, uint6
+ 
+-		mapped = phys != 0 && hakios_gpu_map(b->address + offset, phys, flags & MSM_BO_GPU_READONLY);
++		mapped = phys != 0 && gpuMapOwner(&owner, b->address + offset, phys) &&
++		    hakios_gpu_map(b->address + offset, phys, flags & MSM_BO_GPU_READONLY);
+ 	}
+-	hakios_gpu_mapped();
++	/* A610 publishes this buffer as one transaction. A failed final SMMU sync
++	 * must not turn the staged pages into a live user-visible GPU handle. */
++	int committed = hakios_gpu_mapped(b->address, size, gpuMapOwner, &owner);
++	if (committed < 0) {
++		panic("HakiosGPU: ambiguous SMMU buffer publication; wired pages must not be released");
++	}
++	mapped = mapped && committed == 1;
+ 	if (!mapped) {
+-		(void)hakios_gpu_unmap(b->address, size);
++		/* The caller still owns `memory` and may unwire it when we return NULL.
++		 * If the SMMU cannot prove the translation is gone, neither its pages
++		 * nor its GPU VA can be returned safely. */
++		if (!hakios_gpu_unmap(b->address, size)) {
++			panic("HakiosGPU: failed buffer rollback retained a GPU translation");
++		}
+ 		hakios_gpu_address_free(b->address, size);
+@@ -1688,2 +1744,3 @@ HakiosGPUUserClient::submit(struct msm_gem_submit * request)
+ 	struct msm_gem_submit_cmd * cmds = NULL;
++	struct gpu_submit_bo_context bo_owner = {this, NULL};
+ 	uint64_t addresses[GPU_SUBMIT_CMDS];
+@@ -1846,3 +1903,5 @@ HakiosGPUUserClient::submit(struct msm_gem_submit * request)
+ 	}
+-	request->fence = hakios_gpu_submit(addresses, words, count);
++	bo_owner.bos = bos;
++	request->fence = hakios_gpu_submit(addresses, words, count,
++	    submitBOAddress, &bo_owner, request->nr_bos);
+ 	/*
+@@ -1858,3 +1917,4 @@ HakiosGPUUserClient::submit(struct msm_gem_submit * request)
+ 		if (!gGPUReported) {
+-			request->fence = hakios_gpu_submit(addresses, words, count);
++			request->fence = hakios_gpu_submit(addresses, words, count,
++			    submitBOAddress, &bo_owner, request->nr_bos);
+ 		}
+diff --git a/drivers/iokit/GenericARMPE.cpp b/drivers/iokit/GenericARMPE.cpp
+index e85d8ee..98a994d 100644
+--- a/drivers/iokit/GenericARMPE.cpp
++++ b/drivers/iokit/GenericARMPE.cpp
+@@ -407,2 +407,3 @@ GenericARMPE::start(IOService * provider)
+ 	MiniAppleKeyStoreStart();
++	MiniAMFIStart();
+ 	MiniIONetworkStackStart();
+diff --git a/drivers/iokit/MiniDrivers.h b/drivers/iokit/MiniDrivers.h
+index 6f366f4..f5924fe 100644
+--- a/drivers/iokit/MiniDrivers.h
++++ b/drivers/iokit/MiniDrivers.h
+@@ -20,2 +20,3 @@ void MiniAppleKeyStoreStart(void);
+ void MiniIONetworkStackStart(void);
++void MiniAMFIStart(void);
+ void MiniFairPlayStart(void);
+diff --git a/drivers/iokit/MiniIOMobileFramebuffer.cpp b/drivers/iokit/MiniIOMobileFramebuffer.cpp
+index 65df7ce..cfdd71c 100644
+--- a/drivers/iokit/MiniIOMobileFramebuffer.cpp
++++ b/drivers/iokit/MiniIOMobileFramebuffer.cpp
+@@ -57,2 +57,3 @@ enum {
+ 	kFBMethodGetDisplaySize         = 8,
++	kFBMethodIsMainDisplay          = 18,
+ 	kFBMethodRequestPowerChange     = 12,
+@@ -87,3 +88,4 @@ enum {
+ #define kFBNotifyVSync          5
+-#define kFBNotifyTypes          8
++#define kFBNotifyNeedSwap       9
++#define kFBNotifyTypes          10
+ #define kFBRefreshHz            60                      /* matches the 60 Hz hardware scanout left by DisplayDxe; overridable via fb_hz */
+@@ -331,2 +333,5 @@ extern "C" bool hakios_display_scan(uint32_t * frame, uint32_t * line);
+ extern "C" bool hakios_display_scan_video(void);
++extern "C" bool hakios_gta_presented(unsigned);
++extern "C" void hakios_gta_restore(void);
++extern "C" bool hakios_gop_uses_alpha(uint64_t, uint32_t, uint32_t, uint32_t);
+ static TUNABLE(uint32_t, gScan, "fb_scan", 1);
+@@ -453,3 +458,3 @@ dimPixel(uint32_t pixel, uint32_t dim)
+ static void
+-toPanel(uint8_t * to, const uint8_t * from, size_t bytes)
++toPanel(uint8_t * to, const uint8_t * from, size_t bytes, bool opaque)
+ {
+@@ -457,3 +462,3 @@ toPanel(uint8_t * to, const uint8_t * from, size_t bytes)
+ 
+-	if (dim >= 256) {
++	if (dim >= 256 && !opaque) {
+ 		memcpy(to, from, bytes);
+@@ -465,3 +470,3 @@ toPanel(uint8_t * to, const uint8_t * from, size_t bytes)
+ 	for (size_t i = 0, n = bytes / 4; i < n; i++) {
+-		out[i] = dimPixel(in[i], dim);
++		out[i] = (dim >= 256 ? in[i] : dimPixel(in[i], dim)) | (opaque ? 0xff000000u : 0);
+ 	}
+@@ -489,2 +494,3 @@ public:
+ 	uint8_t *       fBase;                  /* the boot framebuffer: the panel */
++	bool            fOpaqueGOP;             /* firmware scans byte 3 as alpha, GOP treats it as reserved */
+ 	uint8_t *       fBackBuffer;            /* RAM backbuffer for tear-free double buffering */
+@@ -505,2 +511,7 @@ public:
+ 	uint32_t        fSwapsShown;
++	uint32_t        fGopCopies;
++	struct { uint32_t id; IOReturn status; } fGopDone[16];
++	unsigned        fGopNext;
++	IOReturn waitGop(uint32_t id);
++	void completeGop(uint32_t id, IOReturn status);
+ 	uint32_t        fLayersShown;           /* which layers the last swap had a surface in */
+@@ -618,2 +629,4 @@ public:
+ 	void present(const uint8_t * swap);
++	bool swapAvailable(void);
++	void notifyNeedSwapClients(void);
+ 	void show(const uint8_t * swap, MiniIOSurface ** surfaces);
+@@ -962,2 +975,15 @@ IOMobileFramebuffer::start(IOService * provider)
+ 	}
++	fOpaqueGOP = gPanel.ok && !fFlipCount && hakios_gop_uses_alpha(vinfo.v_physaddr, fPanelWidth, fPanelHeight, fRowBytes);
++	if (fOpaqueGOP) {
++		/* Preserve the boot image. Only its unused high byte becomes opaque. */
++		for (uint32_t y = 0; y < fPanelHeight; y++) {
++			volatile uint32_t *row = (volatile uint32_t *)(fBase + (size_t)y * fRowBytes);
++			for (uint32_t x = 0; x < fPanelWidth; x++) {
++				row[x] |= 0xff000000u;
++			}
++		}
++		__builtin_arm_dsb(0xf);
++		hakios_gta_presented(0);
++		IOLog("MiniIOMobileFramebuffer: inherited GOP has a per-pixel alpha channel, using opaque output\n");
++	}
+ 	if (gDoubleBuffer || hakios_backlight_soft()) {
+@@ -1019,2 +1045,3 @@ IOMobileFramebuffer::start(IOService * provider)
+ 	publishModes();
++	/* The V9 graphics baseline successfully opened this service as "disp0". */
+ 	setName("disp0");
+@@ -1435,2 +1462,3 @@ hakios_display_quiesce(void)
+ {
++	hakios_gta_restore();
+ 	if (gFlipping != NULL) {
+@@ -1593,2 +1621,5 @@ IOMobileFramebuffer::drawRows(const RowJob * job, int32_t y0, int32_t y1, uint32
+ 	bool filter = job->filter;
++	/* Apply opacity only when the destination is the physical plane.
++	 * Buffered composition keeps its own alpha until toPanel(). */
++	const uint32_t mask = fOpaqueGOP && !fBackBuffer ? 0xff000000u : 0;
+ 	bool timely = scanWaitRows(y0 > 0 ? y0 : 0, y1, job->target);
+@@ -1609,3 +1640,3 @@ IOMobileFramebuffer::drawRows(const RowJob * job, int32_t y0, int32_t y1, uint32
+ 				for (int32_t x = 0; x < sw; x++) {
+-					to[px0 + x] = over(row[x], to[px0 + x]);
++					to[px0 + x] = over(row[x], to[px0 + x]) | mask;
+ 				}
+@@ -1613,3 +1644,10 @@ IOMobileFramebuffer::drawRows(const RowJob * job, int32_t y0, int32_t y1, uint32
+ 			}
+-			memcpy(to + px0, pixels + (size_t) (sy + y - py0) * stride + (size_t) sx * 4, (size_t) sw * 4);
++			const uint32_t *row = (const uint32_t *)(pixels + (size_t)(sy + y - py0) * stride) + sx;
++			if (mask) {
++				for (int32_t x = 0; x < sw; x++) {
++					to[px0 + x] = row[x] | 0xff000000u;
++				}
++			} else {
++				memcpy(to + px0, row, (size_t)sw * 4);
++			}
+ 			continue;
+@@ -1662,3 +1700,3 @@ IOMobileFramebuffer::drawRows(const RowJob * job, int32_t y0, int32_t y1, uint32
+ 
+-				out[i] = job->over ? over(value, out[i]) : value;
++				out[i] = (job->over ? over(value, out[i]) : value) | mask;
+ 			}
+@@ -1666,3 +1704,3 @@ IOMobileFramebuffer::drawRows(const RowJob * job, int32_t y0, int32_t y1, uint32
+ 			for (int32_t x = cx0; x < cx1; x++) {
+-				to[x] = over(from[fColumn[x]], to[x]);
++				to[x] = over(from[fColumn[x]], to[x]) | mask;
+ 			}
+@@ -1670,3 +1708,3 @@ IOMobileFramebuffer::drawRows(const RowJob * job, int32_t y0, int32_t y1, uint32
+ 			for (int32_t x = cx0; x < cx1; x++) {
+-				to[x] = from[fColumn[x]];
++				to[x] = from[fColumn[x]] | mask;
+ 			}
+@@ -1735,3 +1773,3 @@ IOMobileFramebuffer::helperMain(void * self, wait_result_t result __unused)
+ 
+-				toPanel(fb->fBase + (size_t) y0 * fb->fRowBytes, fb->fBackBuffer + (size_t) y0 * fb->fRowBytes, (size_t) (y1 - y0) * fb->fRowBytes);
++				toPanel(fb->fBase + (size_t) y0 * fb->fRowBytes, fb->fBackBuffer + (size_t) y0 * fb->fRowBytes, (size_t) (y1 - y0) * fb->fRowBytes, fb->fOpaqueGOP);
+ 				if (!timely || !scanInTime(y0, job->target)) {
+@@ -1848,3 +1886,3 @@ IOMobileFramebuffer::redrawForLight(void)
+ 	if (fBackBuffer != NULL && fGraphics) {
+-		toPanel(fBase, fBackBuffer, (size_t) fPanelHeight * fRowBytes);
++		toPanel(fBase, fBackBuffer, (size_t) fPanelHeight * fRowBytes, fOpaqueGOP);
+ 	}
+@@ -1862,3 +1900,3 @@ IOMobileFramebuffer::copyBackBuffer(void)
+ 
+-		toPanel(fBase, fBackBuffer, (size_t) fPanelHeight * fRowBytes);
++		toPanel(fBase, fBackBuffer, (size_t) fPanelHeight * fRowBytes, fOpaqueGOP);
+ 		if (!timely || !scanInTime(0, fScanTarget)) {
+@@ -1885,3 +1923,3 @@ IOMobileFramebuffer::copyBackBuffer(void)
+ 
+-	toPanel(fBase, fBackBuffer, (size_t) (y1 - y0) * fRowBytes);
++	toPanel(fBase, fBackBuffer, (size_t) (y1 - y0) * fRowBytes, fOpaqueGOP);
+ 	if (!timely || !scanInTime(y0, fScanTarget)) {
+@@ -2202,2 +2240,3 @@ IOMobileFramebuffer::present(const uint8_t * swap)
+ 			fReportLost++;
++			completeGop(swapWord(swap, SWAP_ID), kIOReturnTimeout);
+ 			IOLockUnlock(fSwapLock);
+@@ -2249,2 +2288,66 @@ IOMobileFramebuffer::present(const uint8_t * swap)
+ 
++/* Called under fSwapLock. Queue capacity and display completion are
++ * distinct events. Zero is also used for pre-submission queries. */
++void
++IOMobileFramebuffer::completeGop(uint32_t id, IOReturn status)
++{
++	if (!fOpaqueGOP || !id) {
++		return;
++	}
++	unsigned slot = fGopNext++ % 16;
++	fGopDone[slot].id = id;
++	fGopDone[slot].status = status;
++	IOLockWakeup(fSwapLock, &fGopNext, false);
++}
++
++IOReturn
++IOMobileFramebuffer::waitGop(uint32_t id)
++{
++	if (!id || !fOpaqueGOP) {
++		return kIOReturnSuccess;
++	}
++	uint64_t deadline;
++	clock_interval_to_deadline(SWAP_HELD_MS, kMillisecondScale, &deadline);
++	IOLockLock(fSwapLock);
++	IOReturn status = kIOReturnNotReady;
++	bool expired = false;
++	for (;;) {
++		bool pending = false;
++		for (unsigned n = 0; n < fSwapsWaiting; n++) {
++			if (swapWord(fSwap[(fSwapFirst+n)%SWAP_QUEUE], SWAP_ID) == id) {
++				pending = true;
++				break;
++			}
++		}
++		if (!pending) {
++			for (unsigned n = 1; n <= 16; n++) {
++				unsigned slot = (fGopNext-n)%16;
++				if (fGopDone[slot].id == id) {
++					status = fGopDone[slot].status;
++					break;
++				}
++			}
++			break;
++		}
++		if (expired) {
++			status = kIOReturnTimeout;
++			break;
++		}
++		expired = IOLockSleepDeadline(fSwapLock, &fGopNext, deadline, THREAD_UNINT) == THREAD_TIMED_OUT;
++	}
++	IOLockUnlock(fSwapLock);
++	return status;
++}
++
++bool
++IOMobileFramebuffer::swapAvailable(void)
++{
++	bool available;
++
++	IOLockLock(fSwapLock);
++	available = fSwapsWaiting < swapQueue();
++	IOLockUnlock(fSwapLock);
++	return available;
++}
++
+ void
+@@ -2344,2 +2447,3 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+ 			IOLockLock(fSwapLock);
++			bool queueWasFull = fSwapsWaiting >= swapQueue();
+ 			fSwapFirst = (fSwapFirst + 1) % SWAP_QUEUE;
+@@ -2348,4 +2452,9 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+ 			fReportLost++;
++			completeGop(swapWord(swap, SWAP_ID), kIOReturnTimeout);
+ 			IOLockWakeup(fSwapLock, &fSwapsWaiting, true);
+ 			IOLockUnlock(fSwapLock);
++			/* Only a full-to-available transition wakes a NeedSwap subscriber. */
++			if (queueWasFull) {
++				notifyNeedSwapClients();
++			}
+ 			return;
+@@ -2445,3 +2554,3 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+ 	fLastFrame = began;
+-	report = fSwapsShown < 8;
++	report = (fOpaqueGOP ? fGopCopies : fSwapsShown) < 8;
+ 	if (report) {
+@@ -2552,3 +2661,3 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+ 						for (uint32_t x = 0; x < fPanelWidth / 2; x++) {
+-							row[x] = 0;
++							row[x] = fOpaqueGOP ? 0xff000000ff000000ULL : 0;
+ 						}
+@@ -2621,2 +2730,3 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+ 	}       /* (scanned == NULL) */
++	bool displayed = true;
+ 	composed = mach_absolute_time();
+@@ -2633,2 +2743,5 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+ 		flipShow(flipTo);
++	} else if (fOpaqueGOP) {
++		__builtin_arm_dsb(0xf);
++		displayed = hakios_gta_presented(++fGopCopies);
+ 	}
+@@ -2653,2 +2766,8 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+ 	IOLockLock(fSwapLock);
++	bool queueWasFull = fSwapsWaiting >= swapQueue();
++	completeGop(swapWord(swap, SWAP_ID), displayed ? kIOReturnSuccess : kIOReturnIOError);
++	if (!displayed) {
++		fStatLost++;
++		fReportLost++;
++	}
+ 	fSwapFirst = (fSwapFirst + 1) % SWAP_QUEUE;
+@@ -2657,2 +2776,6 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+ 	IOLockUnlock(fSwapLock);
++	/* Only after the frame is in panel memory is its queue slot available to the WindowServer again. */
++	if (queueWasFull) {
++		notifyNeedSwapClients();
++	}
+ 	drawn = mach_absolute_time();
+@@ -2661,2 +2784,5 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+ 	}
++	if (!displayed) {
++		return;
++	}
+ 	fSwapsShown++;
+@@ -2766,2 +2892,3 @@ class IOMobileFramebufferUserClient : public IOUserClient
+ 	OSDeclareDefaultStructors(IOMobileFramebufferUserClient);
++	friend class IOMobileFramebuffer;
+ 
+@@ -2782,2 +2909,3 @@ class IOMobileFramebufferUserClient : public IOUserClient
+ 	void armVSync(void);
++	void needSwap(void);
+ 
+@@ -2892,2 +3020,5 @@ IOMobileFramebufferUserClient::registerNotificationPort(mach_port_t port, UInt32
+ 	}
++	if (type == kFBNotifyNeedSwap && port != NULL) {
++		needSwap();
++	}
+ 	return kIOReturnSuccess;
+@@ -2895,2 +3026,38 @@ IOMobileFramebufferUserClient::registerNotificationPort(mach_port_t port, UInt32
+ 
++/*
++ * 24B119's NeedSwap callback checks the pending message count before dispatch.
++ * Send without arguments when a queue slot is available. Keep the port locked across the send.
++ */
++void
++IOMobileFramebufferUserClient::needSwap(void)
++{
++	OSAsyncReference64 ref;
++
++	IOLockLock(fLock);
++	if (!fClosed && fCallbacks[kFBNotifyNeedSwap] != 0 && fPorts[kFBNotifyNeedSwap] != NULL && fOwner->swapAvailable()) {
++		setAsyncReference64(ref, fPorts[kFBNotifyNeedSwap], fCallbacks[kFBNotifyNeedSwap], fRefcons[kFBNotifyNeedSwap], fTask);
++		sendAsyncResult64WithOptions(ref, kIOReturnSuccess, NULL, 0, kIOUserNotifyOptionCanDrop);
++	}
++	IOLockUnlock(fLock);
++}
++
++void
++IOMobileFramebuffer::notifyNeedSwapClients(void)
++{
++	OSIterator * clients = getClientIterator();
++	OSObject * object;
++
++	if (clients == NULL) {
++		return;
++	}
++	while ((object = clients->getNextObject()) != NULL) {
++		IOMobileFramebufferUserClient * client = OSDynamicCast(IOMobileFramebufferUserClient, object);
++
++		if (client != NULL) {
++			client->needSwap();
++		}
++	}
++	clients->release();
++}
++
+ void
+@@ -3061,2 +3228,26 @@ IOMobileFramebufferUserClient::method(uint32_t selector, IOExternalMethodArgumen
+ 
++	case kFBMethodIsMainDisplay:                    /* out: this is the one built-in panel */
++		if (args->scalarOutputCount < 1) {
++			return kIOReturnBadArgument;
++		}
++		out[0] = 1;
++		args->scalarOutputCount = 1;
++		return kIOReturnSuccess;
++
++	case kFBMethodGetDigitalOutState:                /* no external digital output on this tablet */
++		if (args->scalarOutputCount < 1) {
++			return kIOReturnBadArgument;
++		}
++		out[0] = 0;
++		args->scalarOutputCount = 1;
++		return kIOReturnSuccess;
++
++	case kFBMethodGetColorRemapMode:                 /* normal colour mapping */
++		if (args->scalarOutputCount < 1) {
++			return kIOReturnBadArgument;
++		}
++		out[0] = 0;
++		args->scalarOutputCount = 1;
++		return kIOReturnSuccess;
++
+ 	case kFBMethodGetLayerDefaultSurface:           /* in: size wanted (or 0, 0); out: a send right for the surface */
+@@ -3102,8 +3293,7 @@ IOMobileFramebufferUserClient::method(uint32_t selector, IOExternalMethodArgumen
+ 
+-	case kFBMethodSwapWait:                         /* a swap is on the screen as soon as it is made */
+-		if (gTouchLat) {
+-			hakios_tl("tl: w %llu %#llx %#llx at %llu\n", args->scalarInputCount > 0 ? in[0] : 0,
+-			    args->scalarInputCount > 1 ? in[1] : 0, args->scalarInputCount > 2 ? in[2] : 0, micros(mach_absolute_time()));
++	case kFBMethodSwapWait:
++		if (!args->scalarInputCount || !in) {
++			return kIOReturnBadArgument;
+ 		}
+-		return kIOReturnSuccess;
++		return fOwner->waitGop((uint32_t)in[0]);
+ 	case kFBMethodSwapSignal:
+@@ -3131,2 +3321,5 @@ IOMobileFramebufferUserClient::method(uint32_t selector, IOExternalMethodArgumen
+ 		IOLockUnlock(fLock);
++		if (in[2] == kFBNotifyNeedSwap && in[0] != 0) {
++			needSwap();
++		}
+ 		return kIOReturnSuccess;
+@@ -3175,8 +3368,7 @@ IOMobileFramebufferUserClient::method(uint32_t selector, IOExternalMethodArgumen
+ 	}
+-	/* a request that only sets something is accepted; one that wants an answer gets zeros */
+-	if (args->scalarOutputCount != 0) {
+-		bzero(out, args->scalarOutputCount * sizeof(out[0]));
+-	}
+-	if (args->structureOutput != NULL && args->structureOutputSize != 0) {
+-		bzero(args->structureOutput, args->structureOutputSize);
++	/* Never claim a query succeeded with fabricated zero data.  Unimplemented setters remain
++	 * no-ops for compatibility; a caller asking for a result must be able to detect that it is
++	 * unavailable instead of mistaking an all-zero structure for the display's real state. */
++	if (args->scalarOutputCount != 0 || args->structureOutputSize != 0) {
++		return kIOReturnUnsupported;
+ 	}
+diff --git a/include/board/input.h b/include/board/input.h
+index 3243bcb..90ef20a 100644
+--- a/include/board/input.h
++++ b/include/board/input.h
+@@ -157,3 +157,6 @@ extern uint32_t gpu_va;                 /* boot-arg gpu_va: 0 as before, 1 descr
+ bool hakios_gpu_map(uint64_t address, uint64_t phys, bool read_only);
+-void hakios_gpu_mapped(void);
++/* Commit the complete buffer's staged pages. A backend that cannot confirm
++ * publication must return false so BoardGPU never exposes its handle. */
++int hakios_gpu_mapped(uint64_t address, uint64_t size,
++    bool (*owner)(void *, uint64_t, uint64_t), void *owner_ctx);
+ /* false: the SMMU's TLB did not say it had forgotten them -- the pages are to stay the GPU's, not go back */
+@@ -161,3 +164,4 @@ bool hakios_gpu_unmap(uint64_t address, uint64_t size);
+ void hakios_gpu_to_memory(void *start, uint64_t size);
+-uint32_t hakios_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t count);
++uint32_t hakios_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t count,
++    uint64_t (*bo_address)(void *, uint32_t), void *bo_context, uint32_t bo_count);
+ bool hakios_gpu_done(uint32_t fence);
+diff --git a/init/init.c b/init/init.c
+index 3215a55..880c461 100644
+--- a/init/init.c
++++ b/init/init.c
+@@ -18,2 +18,6 @@
+ 
++#ifndef ENOENT
++#define ENOENT 2
++#endif
++
+ #define PATTERN_SIZE    300000
+@@ -44,3 +48,3 @@ in_image(const char *path)
+ /* the root is the Darwin volume: its /sbin/launchd is Apple's, there is no launchd.darwin */
+-static int flash_root_mode;
++static int flash_root_mode, system_runtime_ready;
+ 
+@@ -108,2 +112,52 @@ bind_dir(const char *from, const char *to)
+ 
++static int
++bind_dir_union(const char *from, const char *to)
++{
++	int ok = mount("bindfs", to, MNT_RDONLY | MNT_UNION, (void *)from) == 0;
++
++	if (!ok) {
++		printf("  bindfs union %s on %s: %s\n", from, to, strerror(errno));
++	}
++	return ok;
++}
++
++/*
++ * The flashed 24B119 rootfs has Apple's full launchd cache. Its driverkitd job
++ * is incompatible with this board's XNU (which has no DriverKit daemon).
++ * The RAM image carries a cache generated from HakiOS's selected jobs and an
++ * xpc directory copied from the matching rootfs, minus Apple's cache and its
++ * signature. Replace the directory before launchd_cache_loader runs; the
++ * launchd_unsecure_cache=1 boot arg deliberately permits this RAM-only cache.
++ */
++static int
++mount_hakios_launchd_cache(void)
++{
++	struct stat st;
++	char source[256], file[320];
++
++	strcpy(source, in_image("/launchd-cache"));
++	strcpy(file, source);
++	memcpy(file + strlen(file), "/launchd.plist", sizeof("/launchd.plist"));
++	if (stat(file, &st) != 0 || (st.st_mode & S_IFMT) != S_IFREG || st.st_size == 0) {
++		printf("init: HakiOS launchd cache is missing or empty\n");
++		return 0;
++	}
++	if (!bind_dir(source, "/System/Library/xpc")) {
++		printf("init: HakiOS launchd cache directory overlay failed\n");
++		return 0;
++	}
++	if (stat("/System/Library/xpc/launchd.plist", &st) != 0 ||
++	    (st.st_mode & S_IFMT) != S_IFREG || st.st_size == 0) {
++		printf("init: HakiOS launchd cache did not win path lookup\n");
++		return 0;
++	}
++	strcpy(file, "/System/Library/xpc/launchd.plist.sig");
++	if (stat(file, &st) == 0 || errno != ENOENT) {
++		printf("init: stale launchd cache signature remains visible\n");
++		return 0;
++	}
++	printf("init: HakiOS launchd cache active; stock signature hidden before launchd\n");
++	return 1;
++}
++
+ /* An empty directory that is not on the volume, for a mount point (sysctl kern.apfs_synthetic). */
+@@ -120,2 +174,109 @@ synthetic_dir(const char *path)
+ 
++static int
++cryptex_mountpoint(const char *path)
++{
++	struct stat st;
++
++	if (stat(path, &st) == 0) {
++		return (st.st_mode & S_IFMT) == S_IFDIR;
++	}
++	if (errno != ENOENT || !synthetic_dir(path) || stat(path, &st) != 0) {
++		return 0;
++	}
++	return (st.st_mode & S_IFMT) == S_IFDIR;
++}
++
++/* The minimal system image deliberately omits most rootfs resources.  BackBoard
++ * requires this plist at startup; supply the matching IPSW copy from our RAM
++ * image when the selected root volume does not contain it. */
++static int
++backboard_configuration_ready(void)
++{
++	static const char *source_dir = "/private/preboot/hakios/System/Library/BackBoard";
++	static const char *source_file = "/private/preboot/hakios/System/Library/BackBoard/EventProcessorConfiguration.plist";
++	static const char *target_dir = "/System/Library/BackBoard";
++	static const char *target_file = "/System/Library/BackBoard/EventProcessorConfiguration.plist";
++	struct stat st;
++
++	if (stat(target_file, &st) == 0) {
++		return (st.st_mode & S_IFMT) == S_IFREG && st.st_size > 0;
++	}
++	if (stat(source_file, &st) != 0 || (st.st_mode & S_IFMT) != S_IFREG || st.st_size == 0) {
++		return 0;
++	}
++	if (stat(target_dir, &st) != 0) {
++		if (errno != ENOENT || !synthetic_dir(target_dir) || stat(target_dir, &st) != 0) {
++			return 0;
++		}
++	}
++	if ((st.st_mode & S_IFMT) != S_IFDIR || !bind_dir_union(source_dir, target_dir)) {
++		return 0;
++	}
++	return stat(target_file, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG && st.st_size > 0;
++}
++
++static int
++dyld_cache_ready(void)
++{
++	static const char *dirs[] = {
++		"/System/Library/Caches/com.apple.dyld",
++		"/private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld",
++		"/System/Cryptexes/OS/System/Library/Caches/com.apple.dyld"
++	};
++	static char buf[4096];
++	char path[1200], name[256];
++	struct stat st;
++	off_t pos;
++	ssize_t n;
++	int fd;
++
++	for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
++		fd = open(dirs[i], O_RDONLY | O_DIRECTORY, 0);
++		if (fd < 0) {
++			continue;
++		}
++		pos = 0;
++		while ((n = getdirentries(fd, buf, sizeof(buf), &pos)) > 0) {
++			for (char *p = buf; p < buf + n;) {
++				struct dirent *de = (struct dirent *)(void *)p;
++				size_t len = de->d_namlen;
++
++				if (de->d_reclen == 0) {
++					break;
++				}
++				p += de->d_reclen;
++				if (len < 18 || len >= sizeof(name) ||
++				    strncmp(de->d_name, "dyld_shared_cache_", 18) != 0) {
++					continue;
++				}
++				memcpy(name, de->d_name, len);
++				name[len] = 0;
++				strcpy(path, join(dirs[i], "/", name));
++				if (stat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG && st.st_size > 0) {
++					close(fd);
++					return 1;
++				}
++			}
++		}
++		close(fd);
++	}
++	return 0;
++}
++
++static int
++os_cryptex_libraries_ready(void)
++{
++	struct stat st;
++	int objc_system = stat("/System/Cryptexes/OS/usr/lib/libobjc-trampolines.dylib", &st) == 0 &&
++	    (st.st_mode & S_IFMT) == S_IFREG && st.st_size > 0;
++	int objc_usr = stat("/usr/lib/libobjc-trampolines.dylib", &st) == 0 &&
++	    (st.st_mode & S_IFMT) == S_IFREG && st.st_size > 0;
++	int ramrod_system = stat("/System/Cryptexes/OS/usr/lib/libramrod.dylib", &st) == 0 &&
++	    (st.st_mode & S_IFMT) == S_IFREG && st.st_size > 0;
++	int ramrod_usr = stat("/usr/lib/libramrod.dylib", &st) == 0 &&
++	    (st.st_mode & S_IFMT) == S_IFREG && st.st_size > 0;
++
++	return (objc_system || objc_usr) && (ramrod_system || ramrod_usr);
++}
++
+ /*
+@@ -152,6 +313,8 @@ synthetic_dir(const char *path)
+  */
+-static void
+-mount_cryptex(const char *name, const char *container, const char *flashdev)
++static int
++mount_cryptex(const char *name, const char *container, const char *flashdev, int flash_first)
+ {
+ 	char at[64], spec[200], what[200];
++	const char *first = flash_first ? flashdev : "/dev/md0";
++	const char *second = flash_first ? "/dev/md0" : flashdev;
+ 	int err;
+@@ -159,3 +322,8 @@ mount_cryptex(const char *name, const char *container, const char *flashdev)
+ 	strcpy(at, join("/private/preboot/Cryptexes/", name, ""));
+-	strcpy(spec, join("/dev/md0", container, ""));
++	if (!cryptex_mountpoint("/private/preboot/Cryptexes") || !cryptex_mountpoint(at)) {
++		strcpy(what, join("the ", name, " cryptex mountpoint"));
++		check(0, what);
++		return 0;
++	}
++	strcpy(spec, join(first, container, ""));
+ 	if (mount("apfs", at, MNT_RDONLY, (void *)spec) != 0) {
+@@ -165,3 +333,3 @@ mount_cryptex(const char *name, const char *container, const char *flashdev)
+ 		}
+-		strcpy(spec, join(flashdev, container, ""));
++		strcpy(spec, join(second, container, ""));
+ 		if (mount("apfs", at, MNT_RDONLY, (void *)spec) != 0) {
+@@ -170,3 +338,3 @@ mount_cryptex(const char *name, const char *container, const char *flashdev)
+ 			check(0, what);
+-			return;
++			return 0;
+ 		}
+@@ -177,2 +345,3 @@ mount_cryptex(const char *name, const char *container, const char *flashdev)
+ 	check(1, what);
++	return 1;
+ }
+@@ -218,4 +387,30 @@ flash_root(const char *dev)
+ 		if (ok) {
++			flash_root_mode = 1;
+ 			chdir("/");
+-			check(bind_dir("/private/preboot/hakios", "/hakios"), "this image back on /hakios");
++			int os_mountpoint = cryptex_mountpoint("/private/preboot/Cryptexes") &&
++			    cryptex_mountpoint("/private/preboot/Cryptexes/OS");
++			int os_mounted = os_mountpoint && mount_cryptex("OS", ",c=1", devpath, 1);
++			int cache_ready = dyld_cache_ready();
++			int libs_ready = os_cryptex_libraries_ready();
++			if (!libs_ready) {
++				int source_ready = stat("/private/preboot/hakios/cryptex-libs/usr/lib/libobjc-trampolines.dylib", &fw_st) == 0 &&
++				    (fw_st.st_mode & S_IFMT) == S_IFREG && fw_st.st_size > 0 &&
++				    stat("/private/preboot/hakios/cryptex-libs/usr/lib/libramrod.dylib", &fw_st) == 0 &&
++				    (fw_st.st_mode & S_IFMT) == S_IFREG && fw_st.st_size > 0;
++				int overlay = source_ready && bind_dir_union("/private/preboot/hakios/cryptex-libs/usr", "/usr");
++				libs_ready = overlay && os_cryptex_libraries_ready();
++				check(libs_ready, "both SystemOS libraries visible through the single /usr union mount");
++			}
++			int backboard_ready = backboard_configuration_ready();
++			check(backboard_ready, "BackBoard startup configuration from the matching iOS rootfs");
++			int image_bound = bind_dir("/private/preboot/hakios", "/hakios");
++			check(image_bound, "this image back on /hakios");
++			if (os_mounted) {
++				printf("[ ok ] SystemOS Cryptex APFS volume mounted\n");
++			} else {
++				printf("[info] SystemOS Cryptex APFS volume unavailable; using embedded dyld cache and compatibility libraries\n");
++			}
++			system_runtime_ready = (os_mounted || (cache_ready && libs_ready)) && cache_ready && libs_ready &&
++			    backboard_ready && image_bound;
++			check(system_runtime_ready, "required SystemOS runtime files and HakiOS image are available");
+ 		}
+@@ -286,2 +481,3 @@ flash_root(const char *dev)
+ 	}
++	flash_root_mode = 1;
+ 	chdir("/");
+@@ -295,6 +491,27 @@ flash_root(const char *dev)
+ 	 */
+-	mount_cryptex("OS", ",c=1", devpath);
+-	mount_cryptex("App", ",c=2", devpath);
+-	check(bind_dir("/private/preboot/hakios", "/hakios"), "this image back on /hakios");
+-	flash_root_mode = 1;
++	int os_mounted = mount_cryptex("OS", ",c=1", devpath, 0);
++	int cache_ready = dyld_cache_ready();
++	mount_cryptex("App", ",c=2", devpath, 0);
++	int libs_ready = os_cryptex_libraries_ready();
++	if (!libs_ready) {
++		int source_ready = stat("/private/preboot/hakios/cryptex-libs/usr/lib/libobjc-trampolines.dylib", &fw_st) == 0 &&
++		    (fw_st.st_mode & S_IFMT) == S_IFREG && fw_st.st_size > 0 &&
++		    stat("/private/preboot/hakios/cryptex-libs/usr/lib/libramrod.dylib", &fw_st) == 0 &&
++		    (fw_st.st_mode & S_IFMT) == S_IFREG && fw_st.st_size > 0;
++		int overlay = source_ready && bind_dir_union("/private/preboot/hakios/cryptex-libs/usr", "/usr");
++		libs_ready = overlay && os_cryptex_libraries_ready();
++		check(libs_ready, "both SystemOS libraries visible through the single /usr union mount");
++	}
++	int backboard_ready = backboard_configuration_ready();
++	check(backboard_ready, "BackBoard startup configuration from the matching iOS rootfs");
++	int image_bound = bind_dir("/private/preboot/hakios", "/hakios");
++	check(image_bound, "this image back on /hakios");
++	if (os_mounted) {
++		printf("[ ok ] SystemOS Cryptex APFS volume mounted\n");
++	} else {
++		printf("[info] SystemOS Cryptex APFS volume unavailable; using embedded dyld cache and compatibility libraries\n");
++	}
++	system_runtime_ready = (os_mounted || (cache_ready && libs_ready)) && cache_ready && libs_ready &&
++	    backboard_ready && image_bound;
++	check(system_runtime_ready, "required SystemOS runtime files and HakiOS image are available");
+ }
+@@ -2460,2 +2677,14 @@ main(int argc, char **argv, char **envp)
+ 			flash_root(dev);
++			if (flash_root_mode && system_runtime_ready && !mount_hakios_launchd_cache()) {
++				printf("[FATAL] HakiOS launchd cache is unavailable; withholding launchd services.\n");
++				for (;;) {
++					usleep(1000000);
++				}
++			}
++		}
++	}
++	if (flash_root_mode && !system_runtime_ready) {
++		printf("[FATAL] required SystemOS runtime files are unavailable; withholding launchd services.\n");
++		for (;;) {
++			usleep(1000000);
+ 		}
+diff --git a/kernel/build.sh b/kernel/build.sh
+index 942958a..ea90b0a 100755
+--- a/kernel/build.sh
++++ b/kernel/build.sh
+@@ -50,3 +50,6 @@ fi
+ # --- 1. the tree ------------------------------------------------------------------------------
+-if [ ! -e "$XNU_SRC" ]; then
++if [ "${HAKIOS_SKIP_SOURCE_UPDATE:-0}" = 1 ]; then
++	[ -d "$XNU_SRC/bsd/dev/board" ] || die "isolated XNU source is missing: $XNU_SRC"
++	log "preserving isolated XNU source $XNU_SRC"
++elif [ ! -e "$XNU_SRC" ]; then
+ 	"$K/assemble.sh" "$XNU_SRC"
+diff --git a/tools/apfs/mkapfs.py b/tools/apfs/mkapfs.py
+index 92b7ea8..90cd1e9 100755
+--- a/tools/apfs/mkapfs.py
++++ b/tools/apfs/mkapfs.py
+@@ -158,2 +158,7 @@ def apply_manifest(root, manifest):
+                     leaf = node.children[parts[-1]] = Node(parts[-1], mode, target=fields[4])
++                elif stat.S_ISREG(mode) and len(fields) > 4:
++                    source = os.fsdecode(fields[4])
++                    if not os.path.isfile(source):
++                        raise FileNotFoundError(source)
++                    leaf = node.children[parts[-1]] = Node(parts[-1], mode, source=source)
+                 else:
+diff --git a/tools/boards.py b/tools/boards.py
+index dce5311..4318774 100755
+--- a/tools/boards.py
++++ b/tools/boards.py
+@@ -174,5 +174,9 @@ BOARD_SCHEMA = {
+     'storage': {'type_guid': (str, True), 'unique_guid': (str, True), 'first_lba': (U64, True), 'last_lba': (U64, True),
+-                'write_first': (U64, True)},
++                'write_first': (U64, True), 'write_end': (U64, True), 'block_size': (int, True),
++                'partition_name': (str, True)},
+     'loader': {'fb_base': (U64, False), 'log_other_cpu': (bool, False), 'uefi_charger': (bool, False)},
+-    'uefi': {'fd_base': (U64, True), 'fd_size': (int, True), 'header_version': (int, False)},
++    'uefi': {'fd_base': (U64, True), 'fd_size': (int, True), 'header_version': (int, False),
++             'page_size': (int, False), 'android_base': (U64, False),
++             'kernel_offset': (int, False), 'ramdisk_offset': (int, False),
++             'tags_offset': (int, False)},
+     'boot': {'fastboot_product': (str, True), 'cpus': (int, True), 'bootargs': ([str], True)},
+@@ -698,7 +702,11 @@ def load(problems=None):
+                     problems.add(f'{rel} [storage]', f'{key} is a GUID as a partition table prints it: 8-4-4-4-12 hexadecimal digits')
+-            # (LBAs are the unit's blocks and so are the partition's: 4096 bytes on the storage this is for)
++            # All LBAs and write bounds are in the declared partition's logical blocks.
+             if not 0 < written['first_lba'] < written['last_lba']:
+                 problems.add(f'{rel} [storage]', 'first_lba and last_lba are where the partition begins and ends: the first is not 0 and before the last')
+-            elif not 0 < written['write_first'] <= written['last_lba'] - written['first_lba']:
+-                problems.add(f'{rel} [storage]', 'write_first is a block of the partition, past what the build puts at its start: not 0, and inside it')
++            elif not 0 < written['write_first'] < written['write_end'] <= written['last_lba'] - written['first_lba'] + 1:
++                problems.add(f'{rel} [storage]', 'write window must be nonempty and entirely inside the partition; write_end is exclusive')
++            if written['block_size'] not in (512, 4096) or 4096 % written['block_size']:
++                problems.add(f'{rel} [storage]', 'block_size must be 512 or 4096 and divide APFS 4096-byte blocks')
++            if not re.fullmatch(r'[a-zA-Z0-9_]{1,35}', written['partition_name']):
++                problems.add(f'{rel} [storage]', 'partition_name must be a short ASCII GPT name')
+             if 'loader' not in data:
+@@ -1084,3 +1092,4 @@ def table_text(socs, boards):
+             out.append(f'\t\t.storage = {{ .first_lba = {own["first_lba"]}ULL, .blocks = {own["last_lba"] - own["first_lba"] + 1}ULL, '
+-                       f'.write_first = {own["write_first"]}ULL }},')
++                       f'.write_first = {own["write_first"]}ULL, .write_end = {own["write_end"]}ULL, '
++                       f'.block_size = {own["block_size"]}, .name = "{own["partition_name"]}" }},')
+         bt = board.get('bluetooth')
+@@ -1256,3 +1265,4 @@ def platforms_text(socs, boards):
+                           f'\t\t.first_lba = {own["first_lba"]}ULL, .last_lba = {own["last_lba"]}ULL, '
+-                          f'.write_first = {own["write_first"]}ULL }}')
++                          f'.write_first = {own["write_first"]}ULL, .write_end = {own["write_end"]}ULL, '
++                          f'.block_size = {own["block_size"]}, .name = "{own["partition_name"]}" }}')
+         out += [f'/* {board["description"]} ({board["soc"]}) */',
+diff --git a/tools/qemu-kernel.sh b/tools/qemu-kernel.sh
+index 4c96040..210e352 100755
+--- a/tools/qemu-kernel.sh
++++ b/tools/qemu-kernel.sh
+@@ -23,2 +23,3 @@
+ #     --ramdisk FILE    a disk image the kernel gets as /dev/md0 (its root: --boot-args rd=md0)
++#     --resident FILE   an additional root image the loader copies to resident RAM as /dev/md0
+ #     --identity FILE   which iPhone Darwin is told it is, carried in the payload as ./bench carries it
+@@ -59,3 +60,3 @@ source "$HERE/${QEMU_BUILD_CONFIG:-build.config.qemu}"
+ until_text='Waiting on <dict|panic\(' seconds=300 screen='' log=$PWD/qemu-kernel.log args='' defconfig='' ramdisk='' cpus=1 verbose=-v extra=() typed='' after=5 forward='' then='' monitor='' qmp='' disk='' audio='' interactive='' display=none
+-with_devices=1 image='' identity=''
++with_devices=1 image='' identity='' resident=''
+ while [ $# -gt 0 ] && [ "${1#--}" != "$1" ]; do
+@@ -72,2 +73,3 @@ while [ $# -gt 0 ] && [ "${1#--}" != "$1" ]; do
+ 	--ramdisk) ramdisk=$(realpath -e "$2") || exit 1; shift 2 ;;
++	--resident) resident=$(realpath -e "$2") || exit 1; shift 2 ;;
+ 	--identity) identity=$(realpath -e "$2") || exit 1; shift 2 ;;
+@@ -89,4 +91,4 @@ done
+ [ $# -eq 1 ] || { [ -n "$image" ] && [ $# -eq 0 ]; } || die "usage: tools/qemu-kernel.sh [options] KERNEL, or [options] --image FILE"
+-[ -z "$image" ] || [ -z "$identity$ramdisk$defconfig$args" ] ||
+-	die "--image boots the image as it is: no --boot-args, --defconfig, --ramdisk or --identity (tools/image.py personalize gives it an identity)"
++[ -z "$image" ] || [ -z "$identity$ramdisk$resident$defconfig$args" ] ||
++	die "--image boots the image as it is: no --boot-args, --defconfig, --ramdisk, --resident or --identity (tools/image.py personalize gives it an identity)"
+ # (the kernel's drivers speak virtio 1.0, which QEMU's MMIO transports offer when not forced to the legacy one)
+@@ -130,4 +132,5 @@ else
+ 	cmdline="$verbose cpus=$cpus${screen:+ console_screen=1}${with_devices:+ virtio_net=1 virtio_input=1}${disk:+ virtio_blk=1}${audio:+ virtio_sound=1}${defconfig:+ $defconfig} $args"
+-	python3 "$HERE/arch/arm64/boot/mkpayload.py" -o "$W/payload.bin" kernel="$kernel" ${ramdisk:+ramdisk="$ramdisk"} \
+-		${identity:+identity="$identity"} "--cmdline=${cmdline# }" > /dev/null || die "no payload"
++	python3 "$HERE/arch/arm64/boot/mkpayload.py" -o "$W/payload.bin" kernel="$kernel" \
++		loader.efi="$HERE/arch/arm64/boot/loader.efi" ${ramdisk:+ramdisk="$ramdisk"} \
++		${resident:+resident="$resident"} ${identity:+identity="$identity"} "--cmdline=${cmdline# }" > /dev/null || die "no payload"
+ fi
+diff --git a/userland/userland/mkjobs.py b/userland/userland/mkjobs.py
+index a554d02..00d3704 100755
+--- a/userland/userland/mkjobs.py
++++ b/userland/userland/mkjobs.py
+@@ -242,2 +242,5 @@ if DARWIN_VERSION and int(DARWIN_VERSION.group(1)) >= 26:
+             'nfcd', 'biometrickitd', 'pearld', 'obliterat', 'storage_mounter', 'com.apple.fud', 'sepd', 'seputil',
++            # This board's XNU build has no DriverKit daemon (OSKext::iokitDaemonAvailable() is false);
++            # leaving the stock driverkitd job in launchd's cache makes its first kext request panic XNU.
++            'driverkitd',
+             # (the cameras' hardware daemons; iOS 27's cameracaptured -- the capture stack and the flashlight's
+diff --git a/userland/userland/src/inject.c b/userland/userland/src/inject.c
+index 341b7d2..f0fca84 100644
+--- a/userland/userland/src/inject.c
++++ b/userland/userland/src/inject.c
+@@ -57,2 +57,3 @@ extern const void *_dyld_get_shared_cache_range(size_t *length);
+ #include "coremotion_fix.h"
++#include "quartzcore_fp16.h"
+ #define CACHE_BASE 0x180000000UL                /* where the cache was built to be, before the slide */
+@@ -304,2 +305,90 @@ watch_for_faults(void)
+ 
++/* __TEXT,__text in QuartzCore from the 24B119 shared cache. */
++#define QUARTZCORE_24B119_TEXT_START 0x1842d5e48UL
++#define QUARTZCORE_24B119_TEXT_END   0x1846db2b0UL
++
++static void
++quartzcore_24b119_illegal_instruction(int signo, siginfo_t *info, void *opaque)
++{
++	ucontext_t *context = opaque;
++	mcontext_t machine = context == NULL ? NULL : context->uc_mcontext;
++	if (info == NULL || info->si_code <= 0 || machine == NULL) {
++		goto unhandled;
++	}
++	uintptr_t pc = __darwin_arm_thread_state64_get_pc(machine->__ss);
++	if ((pc & 3) != 0) {
++		goto unhandled;
++	}
++	if (pc < slide + QUARTZCORE_24B119_TEXT_START || pc >= slide + QUARTZCORE_24B119_TEXT_END) {
++		goto unhandled;
++	}
++
++	uint32_t word = *(const uint32_t *)pc;
++	/*
++	 * FEAT_FP16 is absent on this core (PFR0.AdvSIMD == 0).  The 24B119 SwiftUI path
++	 * faults on FMOV W9,H10 (0x1ee60149).  Handle this FMOV Wd,Hn encoding class for
++	 * W0-W28 and WZR within the verified QuartzCore text range.  It copies Hn[15:0] to
++	 * Wd, zero extending to 32 bits, and does not alter FPCR/FPSR or any SIMD register.
++	 */
++	if ((word & 0xfffffc00u) == 0x1ee60000u) {
++		unsigned rd = word & 31u;
++		unsigned rn = (word >> 5) & 31u;
++		if (rd == 29u || rd == 30u) {
++			goto unhandled; /* FP/LR have special pointer-authenticated thread-state fields. */
++		}
++		if (rd != 31u) { /* WZR discards the result; the saved GPR array has no slot 31. */
++			machine->__ss.__x[rd] = (uint16_t)machine->__ns.__v[rn];
++		}
++		__darwin_arm_thread_state64_set_pc_fptr(machine->__ss, (void (*)(void))(pc + 4));
++		say("hakios: emulated 24B119 FMOV W%u,H%u word=%08x (FEAT_FP16)\n", rd, rn, word);
++		return;
++	}
++
++	if ((word & 0xffe01fe0u) == 0x1ee01000u) {
++		/* FMOV Hd, #imm. The scalar write clears the upper bits of Vd. */
++		if (machine->__ns.__fpcr & (1u << 2)) {
++			goto unhandled; /* AFP merging mode */
++		}
++		machine->__ns.__v[word & 31] = quartzcore_fp16_immediate(word);
++	} else if ((word & 0xffe0fc1fu) == 0x1ee02000u ||
++	    (word & 0xfffffc1fu) == 0x1ee02008u) {
++		/* FCMP Hn, Hm or FCMP Hn, #0. Emulate ordinary IEEE mode. */
++		const uint32_t other_modes = (1u << 26) | (1u << 19) | (1u << 8) | (1u << 1) | 1u;
++		if (machine->__ns.__fpcr & other_modes) {
++			goto unhandled; /* AHP, FZ16, invalid trap, AH, or FIZ */
++		}
++		uint16_t lhs = (uint16_t)machine->__ns.__v[(word >> 5) & 31];
++		uint16_t rhs = (word & 8) ? 0 : (uint16_t)machine->__ns.__v[(word >> 16) & 31];
++		uint32_t nzcv = quartzcore_fp16_compare(lhs, rhs, &machine->__ns.__fpsr);
++		machine->__ss.__cpsr = (machine->__ss.__cpsr & 0x0fffffffu) | nzcv;
++	} else {
++		goto unhandled;
++	}
++	__darwin_arm_thread_state64_set_pc_fptr(machine->__ss, (void (*)(void))(pc + 4));
++	return;
++
++unhandled:
++	say_the_fault(signo, info, opaque);
++}
++
++static void
++install_quartzcore_24b119_fp16(void)
++{
++	char args[1024] = "";
++	size_t size = sizeof(args) - 1;
++	if (sysctlbyname("kern.bootargs", args, &size, NULL, 0) != 0 ||
++	    strstr(args, "ca_fp16=1") == NULL) {
++		return;
++	}
++	struct sigaction action = {0};
++	action.sa_sigaction = quartzcore_24b119_illegal_instruction;
++	action.sa_flags = SA_SIGINFO;
++	sigemptyset(&action.sa_mask);
++	if (sigaction(SIGILL, &action, NULL) == 0) {
++		say("hakios: QuartzCore 24B119 scalar FP16 compatibility enabled\n");
++	} else {
++		say("hakios: could not install QuartzCore 24B119 scalar FP16 compatibility\n");
++	}
++}
++
+ /*
+@@ -544,4 +633,6 @@ my_function_uniform(void *context, unsigned index, size_t components, size_t cou
+  */
+-#define MTL_DEVICE_ARRAY        0x1e1efe9a0UL   /* Metal's static NSMutableArray *_deviceArray */
+-#define CA_DETECT_DISPLAYS      0x1884da264UL   /* -[CAWindowServer _detectDisplays] */
++#define MTL_DEVICE_ARRAY_16_5   0x1e1efe9a0UL   /* Metal's static NSMutableArray *_deviceArray */
++#define CA_DETECT_DISPLAYS_16_5 0x1884da264UL   /* -[CAWindowServer _detectDisplays] */
++#define MTL_DEVICE_ARRAY_27_2   0x1ee059c38UL   /* 24B119 Metal's __DATA_DIRTY,__bss _deviceArray */
++#define CA_DETECT_DISPLAYS_27_2 0x18465272cUL   /* 24B119 -[CAWindowServer _detectDisplays] */
+ 
+@@ -550,2 +641,4 @@ extern id objc_retain(id object);
+ static void (*orig_detect_displays)(id server, SEL selector);
++static uintptr_t metal_device_array;
++static void opengl_es(void);
+ 
+@@ -557,3 +650,3 @@ keep_metal_from_core_animation(void)
+ 	id (*create)(void) = (id (*)(void))dlsym(RTLD_DEFAULT, "MTLCreateSystemDefaultDevice");
+-	id *slot = (id *)(MTL_DEVICE_ARRAY + slide);
++	id *slot = (id *)(metal_device_array + slide);
+ 	id device, array;
+@@ -571,3 +664,3 @@ keep_metal_from_core_animation(void)
+ 		say("hakios: metal: a device, but nothing at %#lx; the device list is NOT emptied\n",
+-		    MTL_DEVICE_ARRAY);
++		    metal_device_array);
+ 		return;
+@@ -576,3 +669,3 @@ keep_metal_from_core_animation(void)
+ 	    objc_getClass("NSMutableArray"))) {
+-		say("hakios: metal: %#lx holds a %s, not Metal's device array; left alone\n", MTL_DEVICE_ARRAY,
++		say("hakios: metal: %#lx holds a %s, not Metal's device array; left alone\n", metal_device_array,
+ 		    object_getClassName(array));
+@@ -607,3 +700,3 @@ my_detect_displays(id server, SEL selector)
+ static void
+-window_server_keeps_opengl_es(Method method)
++window_server_keeps_opengl_es(Method method, uintptr_t device_array)
+ {
+@@ -617,2 +710,3 @@ window_server_keeps_opengl_es(Method method)
+ 	}
++	metal_device_array = device_array;
+ 	orig_detect_displays = (void (*)(id, SEL))method_getImplementation(method);
+@@ -659,14 +753,26 @@ window_server_fixes(void)
+ 	/*
+-	 * Every address of QuartzCore's in this part is 16.5's (20F66), the tables' as well as the code's,
+-	 * and this library also goes unchanged into the backboardd of Darwin 26 and 27, where they are
+-	 * something else or not mapped at all. Even reading a table to compare its entry is not safe
+-	 * there, so one method is looked at first, and nothing of QuartzCore's is read or written
+-	 * unless that method is where 16.5 has it.
++	 * The vtable adapters below use 16.5 addresses and must not run on Darwin 27. The 24B119
++	 * reference run showed that QuartzCore's native software fallback created no IOSurfaces;
++	 * V9 instead loaded the existing Mesa-backed EAGL adapter before display discovery and created
++	 * the expected 828x1792 BGRA surfaces. Keep that proven 24B119 path, install the verified
++	 * scalar-FP16 compatibility handler, and leave all 16.5 vtable accesses behind the version check.
+ 	 */
+-	if (detect == NULL || (uintptr_t)detect != CA_DETECT_DISPLAYS + slide) {
+-		say("hakios: -[CAWindowServer _detectDisplays]: found %#lx, not 16.5's; the window server is left alone, "
+-		    "and CoreAnimation may take the Metal road\n", detect ? (uintptr_t)detect - slide : 0);
++	if (detect == NULL) {
++		say("hakios: -[CAWindowServer _detectDisplays]: no implementation; display adapters left alone\n");
++		return;
++	}
++	if ((uintptr_t)detect == CA_DETECT_DISPLAYS_27_2 + slide) {
++		say("hakios: 24B119 WindowServer detected; selecting the OpenGL ES fallback without 16.5 vtable hooks\n");
++		install_quartzcore_24b119_fp16();
++		opengl_es();
++		window_server_keeps_opengl_es(method, MTL_DEVICE_ARRAY_27_2);
+ 		return;
+ 	}
+-	window_server_keeps_opengl_es(method);
++	if ((uintptr_t)detect != CA_DETECT_DISPLAYS_16_5 + slide) {
++		say("hakios: -[CAWindowServer _detectDisplays]: found %#lx, unsupported build; display adapters left alone\n",
++		    (uintptr_t)detect - slide);
++		return;
++	}
++	opengl_es();
++	window_server_keeps_opengl_es(method, MTL_DEVICE_ARRAY_16_5);
+ 	orig_is_ready = replace_virtual("is_ready", VSLOT(VT_APPLE_CLCD_DISPLAY, 0xb0), 0x1882f0908UL, my_is_ready);
+@@ -3108,2 +3214,20 @@ hakios_init(void)
+ 		size_t size = sizeof(arguments) - 1;
++		if (sysctlbyname("kern.bootargs", arguments, &size, NULL, 0) == 0) {
++			const char *diagnostics = strstr(arguments, "diag_console=1");
++			if (diagnostics != NULL && (diagnostics == arguments || diagnostics[-1] == ' ') &&
++			    (diagnostics[14] == '\0' || diagnostics[14] == ' ')) {
++				int console = open("/dev/console", O_WRONLY | O_NOCTTY);
++				if (console >= 0) {
++					(void)dup2(console, STDOUT_FILENO);
++					(void)dup2(console, STDERR_FILENO);
++					if (console > STDERR_FILENO) {
++						close(console);
++					}
++					(void)setvbuf(stdout, NULL, _IONBF, 0);
++					say("hakios: backboardd diagnostics redirected to /dev/console\n");
++				} else {
++					say("hakios: backboardd cannot open /dev/console for diagnostics: %d\n", errno);
++				}
++			}
++		}
+ 
+@@ -3153,3 +3277,2 @@ hakios_init(void)
+ 		}
+-		opengl_es();
+ 		window_server_fixes();
+diff --git a/workbench/adreno_driver_test.c b/workbench/adreno_driver_test.c
+index 13831d4..9899e10 100644
+--- a/workbench/adreno_driver_test.c
++++ b/workbench/adreno_driver_test.c
+@@ -49,2 +49,3 @@ static struct {
+ static unsigned write_count;
++static bool accept_gop, recover_ctl, rpm_peer;
+ 
+@@ -115,3 +116,22 @@ hakios_test_wr(vm_offset_t address, uint32_t value)
+ 	}
+-	*reg(address) = value;
++	if (rpm_peer && address == 0xf111008 && value == 1) {
++		unsigned tx=0x45f0200, rx=0x45f0900, head=*reg(tx+4), pos=*reg(rx+4);
++		unsigned msg=*reg(tx+8+head-56+24);
++		uint32_t ack[] = { 0x20009,0,20,0,0x716572,12,0x2367736d,4,msg,0 };
++		for (unsigned i=0; i<10; i++) *reg(rx+8+pos+4*i)=ack[i];
++		*reg(tx)=head;
++		*reg(rx+4)=pos+40;
++	}
++	if (recover_ctl && address == 0x05eb0200) {
++		*reg(0x05eb0204) = 0x3ffe0000u | ((value & 1) << 16);
++	}
++	if (recover_ctl && address == 0x05e02060 && !value) {
++		*reg(0x05e02030) = 0;
++	}
++	if (recover_ctl && address == 0x05e02030 && value == 1) {
++		*reg(0x05e02018) = 0;
++		accept_gop = true;
++		return;
++	}
++	*reg(address) = accept_gop && address == 0x05e02018 ? 0 : value;
+ }
+@@ -529,2 +549,163 @@ display_probe_bounded(void)
+ 
++static void
++gta4l_gop(void)
++{
++	const uint32_t ctl = 0x05e02000, clk = 0x05e012ac;
++	const uint32_t pa = 0x5c000000, size = 2000u << 16 | 1200;
++	*reg(clk) = 0x8000;
++	CHECK(!sm6115_gop_alpha(pa, size, 4800), "no plane");
++	*reg(ctl) = 1 | (1u << 18);
++	CHECK(!sm6115_gop_alpha(pa, size, 4800) && !write_count, "ambiguous plane");
++	for (unsigned i = 0; i < 2; i++) {
++		uint32_t p = i ? 0x05e25000 : 0x05e05000;
++		*reg(ctl) = i ? 1u << 18 : 1;
++		*reg(p) = *reg(p + 12) = size;
++		*reg(p + 0x14) = pa;
++		*reg(p + 0x24) = 4800;
++		*reg(p + 0x34) = 0x03020001;
++		*reg(p + 0x30) = 0x236ff;
++		CHECK(!sm6115_gop_alpha(pa, size, 4800), "reserved fourth byte");
++		*reg(p + 0x30) |= 0x100;
++		CHECK(sm6115_gop_alpha(pa, size, 4800), "linear ARGB plane");
++		CHECK(!sm6115_gop_alpha(pa + 4096, size, 4800), "different physical buffer");
++		CHECK(!sm6115_gop_alpha(pa, size, 4864), "different pitch");
++		*reg(p + 0x30) |= 1u << 22;
++		CHECK(!sm6115_gop_alpha(pa, size, 4800), "solid fill");
++		CHECK(*reg(clk) == 0x8000, "clock control restored");
++	}
++	for (unsigned i = 0; i < write_count; i++) {
++		CHECK(writes[i].address == clk, "no writes to the plane or mixer");
++	}
++	const uint32_t lm = 0x05e45000;
++	*reg(ctl) = 0x1000002;
++	*reg(lm+4) = size;
++	*reg(lm+0x20) = 0x400;
++	*reg(lm+0x24) = 0xff0000;
++	*reg(0x05e05030) = 0x237ff;
++	dispcc.base = DISPCC;
++	const uint32_t rpm = 0x045f0000, toc = rpm + 0x6f00;
++	*reg(toc) = 0x67727430;
++	*reg(toc+4) = 2;
++	*reg(toc+8) = 0x61703272;
++	*reg(toc+12) = 0;
++	*reg(toc+16) = 0x400;
++	*reg(toc+20) = 0x72326170;
++	*reg(toc+24) = 0x400;
++	*reg(toc+28) = 0x400;
++	CHECK(!gta_rpm_channels(rpm), "reject overlapping queues");
++	*reg(toc+24) = 0x408;
++	CHECK(gta_rpm_channels(rpm), "disjoint RPM GLINK queues");
++	*reg(rpm+4) = 0x400;
++	CHECK(!gta_rpm_channels(rpm), "reject invalid producer");
++	*reg(toc+12)=0x200; *reg(toc+16)=0x6f8;
++	*reg(toc+24)=0x900; *reg(toc+28)=0x6f8;
++	unsigned tx=rpm+0x200, rx=rpm+0x900;
++	*reg(tx)=*reg(tx+4)=0x5d8; *reg(rx)=*reg(rx+4)=0x368;
++	uint32_t sent[]={0x10009,0,40,0,0x716572,32,20,0,0x69786d6d,1,12,0x78616d,4,0xffffffff};
++	uint32_t reply[]={0x20009,0,20,0,0x716572,12,0x2367736d,4,20,0};
++	for (unsigned i=0;i<14;i++) *reg(tx+8+0x5d8-56+4*i)=sent[i];
++	for (unsigned i=0;i<10;i++) *reg(rx+8+0x368-40+4*i)=reply[i];
++	CHECK(!gta_rate(40000) && !gta_msg,"no channel ownership");
++	for (unsigned side=0;side<2;side++) {
++		unsigned q=(side?rx:tx)+8;
++		*reg(q)=((side+1)<<16)|2;
++		*reg(q+8)=0x5f6d7072; *reg(q+12)=0x75716572; *reg(q+16)=0x73747365;
++	}
++	*reg(rx+8+0x368-8)=19;
++	CHECK(!gta_rate(40000) && !gta_msg,"wrong firmware sequence");
++	*reg(rx+8+0x368-8)=20;
++	rpm_peer=true;
++	CHECK(gta_rate(40000) && *reg(tx+8+0x5d8+52)==40000 && *reg(rx)==0x390,"MMRT vote and matching ack");
++	CHECK(gta_rate(0) && *reg(tx+8+0x5d8+56+52)==0,"release only owned rate");
++	rpm_peer=false;
++	unsigned saved_writes=write_count, saved_rx=*reg(rx);
++	*reg(rx+4)=saved_rx+8;
++	CHECK(!gta_rate(39786) && write_count==saved_writes, "never consume unrelated GLINK traffic");
++	*reg(rx+4)=saved_rx;
++	CHECK(!gta_rate(39786) && *reg(rx)==saved_rx, "no acknowledgement must not advance the consumer");
++	saved_writes=write_count;
++	CHECK(!gta_rate(39786) && write_count==saved_writes, "never replay unconfirmed RPM requests");
++	*reg(tx+4)=0x700;
++	gcc.base = GCC;
++	*reg(GCC+0x7900c) = 0x100;
++	*reg(GCC+0x17020) = CBCR_OFF;
++	CHECK(!gta_display_clocks() && !gta_bus_owned && *reg(GCC+0x17020)==CBCR_OFF, "AXI halt rollback");
++	*reg(GCC+0x17020) = 2;
++	*reg(DISPCC+0x2024) = 0x11;
++	*reg(DISPCC+0x2028) = 0x20;
++	*reg(DISPCC+0x202c) = CBCR_OFF;
++	CHECK(!gta_display_clocks() && !gta_owned && *reg(DISPCC+0x2028)==0x20, "rollback halted DSI");
++	*reg(DISPCC+0x202c) = 0;
++	*reg(DISPCC+0x2018) = CBCR_OFF;
++	CHECK(!gta_display_clocks() && !gta_owned && !*reg(DISPCC+0x2020), "rollback VSYNC on LUT failure");
++	*reg(DISPCC+0x2018) = 0;
++	CHECK(sm6115_gop_alpha(pa,size,4800) && gta_phase==GTA_MAPPED && !gta_owned && gta_display_clocks() && gta_owned==30, "inherit byte clock, acquire intf, esc, vsync and LUT");
++	CHECK(*reg(DISPCC+0x2028)==0x21 && *reg(DISPCC+0x202c)==1, "request clock bits");
++	CHECK(*reg(lm+0x20)==0x400 && *reg(lm+0x24)==0xff0000, "preserve mixer");
++	disp_intf.base = INTF;
++	*reg(ctl+0xf4) = 2;
++	unsigned count_before = write_count;
++	*reg(ctl+0x18) = 0x40;
++	CHECK(!gta_commit(1) && count_before == write_count, "do not overwrite another pending commit");
++	*reg(ctl+0x18) = 0;
++	*reg(0x05e05014) = pa+4096;
++	CHECK(!gta_commit(1) && !*reg(ctl+0x18), "do not overwrite foreign address");
++	*reg(0x05e05014) = pa;
++	CHECK(!gta_commit(1) && *reg(ctl+0x18)==0x80000001 && *reg(clk)==0x8000, "timeout leaves clock restored");
++	*reg(ctl+0x18) = 0;
++	accept_gop = true;
++	CHECK(gta_commit(1) && *reg(ctl+0x110)==2 && *reg(clk)==0x8000, "INTF1 VIG0 commit");
++	accept_gop = false;
++	*reg(INTF) = 1;
++	*reg(ctl+0x18) = 0x80020041;
++	CHECK(!gta_recover(ctl,0x05e05000,INTF,0x80020041,0) && !*reg(ctl+0x30), "no reset with stopped scan");
++	*reg(INTF+0xac) = 4;
++	CHECK(!gta_commit(0) && !*reg(ctl+0x30), "never reset a preexisting transaction");
++	*reg(ctl+0x18) = 0;
++	frames_run = true;
++	recover_ctl = true;
++	CHECK(gta_recover(ctl,0x05e05000,INTF,0x80020041,0)==false, "no reset without pending bits");
++	*reg(ctl+0x18) = 0x80020041;
++	*reg(ctl+0x30) = 1;
++	CHECK(!gta_recover(ctl,0x05e05000,INTF,0x80020041,0) && !accept_gop, "active reset interlock");
++	*reg(ctl+0x30) = 0x100;
++	*reg(ctl+0xec) = 1;
++	CHECK(!gta_recover(ctl,0x05e05000,INTF,0x80020041,0) && !accept_gop, "preserve writeback owner");
++	*reg(ctl+0xec) = 0;
++	CHECK(gta_recover(ctl,0x05e05000,INTF,0x80020041,0) && accept_gop, "recover timed out CTL and latch again");
++	*reg(ctl+0x30) = 1;
++	*reg(0x05eb0200) = 3;
++	CHECK(!gta_commit(0) && *reg(0x05eb0200)==3, "preserve foreign XIN halt");
++	*reg(0x05eb0200) = 2;
++	recover_ctl = false;
++	*reg(0x05eb0204) = 0x3ffe0001u; /* low bit alone must never acknowledge */
++	CHECK(!gta_commit(0) && !*reg(ctl+0x60) && *reg(0x05eb0200)==2, "unwind failed halt");
++	recover_ctl = true;
++	CHECK(gta_commit(0) && !*reg(ctl+0x30) && !*reg(ctl+0x60) && *reg(0x05eb0200)==2, "stuck reset takeover");
++	gta_phase = GTA_READY;
++	frames_run = false;
++	CHECK(!gta_submit(INTF) && gta_phase==GTA_BLOCKED, "no completion with stationary frame counter");
++	frames_run = true;
++	count_before = write_count;
++	CHECK(!gta_submit(INTF) && count_before==write_count, "blocked path cannot submit delta");
++	gta_phase = GTA_READY;
++	CHECK(gta_submit(INTF) && gta_phase==GTA_LIVE, "full commit crossed a frame");
++	CHECK(gta_submit(INTF), "live delta");
++	count_before=write_count;
++	*reg(GCC+0x17020) |= CBCR_OFF;
++	CHECK(!gta_submit(INTF) && gta_phase==GTA_BLOCKED && count_before==write_count, "bus loss blocks a live delta");
++	*reg(GCC+0x17020) &= ~CBCR_OFF;
++	*reg(ctl+0xf4) = 1;
++	CHECK(!gta_commit(0) && *reg(ctl+0xf4)==1, "foreign interface");
++	*reg(ctl+0xf4) = 0;
++	*reg(INTF+0x25c) = 0x1f;
++	CHECK(gta_commit(0) && *reg(ctl+0xf4)==2 && *reg(INTF+0x25c)==0x10, "bind PP0 to INTF1");
++	hakios_gta_restore();
++	CHECK(!*reg(ctl+0xf4) && *reg(INTF+0x25c)==0x1f, "restore disconnected route");
++	hakios_gta_restore();
++	CHECK(!gta_bus_owned && *reg(GCC+0x17020)==2 && *reg(GCC+0x7900c)==0x100, "restore AXI and shared votes");
++	CHECK(!gta_owned && *reg(DISPCC+0x2024)==0x11 && *reg(DISPCC+0x2028)==0x20 &&
++	    !*reg(DISPCC+0x202c) && !*reg(DISPCC+0x2020) && !*reg(DISPCC+0x2018), "restore only owned clocks");
++}
++
+ int
+@@ -539,2 +720,3 @@ main(int argc, char **argv)
+ 		{ "zap_header_short", zap_header_short }, { "display_probe_bounded", display_probe_bounded },
++		{ "gta4l_gop", gta4l_gop },
+ 	};
+diff --git a/workbench/backlight_driver_test.c b/workbench/backlight_driver_test.c
+index 3b53bbc..b71265c 100644
+--- a/workbench/backlight_driver_test.c
++++ b/workbench/backlight_driver_test.c
+@@ -57,2 +57,3 @@ model_error(const char *what)
+ /* the command in the FIFO, read as the controller would, then what the panel does with it */
++static unsigned power_state, power_response, wake_count;
+ static void
+@@ -75,3 +76,3 @@ model_trigger(void)
+ 	}
+-	if (m.dma_ctrl & (1u << 26)) {
++	if (!!(m.dma_ctrl & (1u << 26)) != ((m.fifo[0] >> 16 & 63) == 5)) {
+ 		model_error("triggered in low power mode: a panel takes its brightness at high speed");
+@@ -100,3 +101,12 @@ model_trigger(void)
+ 	}
+-	if (type == 0x39) {
++	if (type == 0x37 && (m.fifo[0] == 0x80370001 || m.fifo[0] == 0x80370002)) {
++		/* Set maximum response length. */
++	} else if (m.fifo[0] == 0xa00602ab) {
++		power_response = 0x22000000;
++	} else if (type == 0x14 && m.fifo[0] == 0xa014000a) {
++		power_response = power_state ? 0x11000000u | power_state << 16 : 0;
++	} else if (type == 5 && (b[0] == 0x11 || b[0] == 0x29)) {
++		power_state |= b[0] == 0x11 ? 8 : 4;
++		wake_count++;
++	} else if (type == 0x39) {
+ 		unsigned wc = b[0] | b[1] << 8;
+@@ -133,2 +143,4 @@ hakios_test_rd(vm_offset_t a)
+ 		switch (a - DSI_BASE) {
++		case 0x1d4: return power_response ? 4 << 16 : 0;
++		case 0x06c: return power_response;
+ 		case 0x000: return m.version;
+@@ -205,2 +217,3 @@ hakios_test_wr(vm_offset_t a, uint32_t v)
+ 			return;
++		case 0x1d4: power_response = 0; return;
+ 		case 0x1ec:
+@@ -421,2 +434,27 @@ panel_of_the_other_mode(void)
+ 
++static void
++gta_panel(void)
++{
++	phone("phone-video", true);
++	boot_args = "backlight=2";
++	bl_choose();
++	CHECK(dcs_start(), "controller start");
++	power_state = 0x9c;
++	gta_resume_panel();
++	CHECK(!wake_count && logged("link status 0"), "already on");
++	power_state = 0;
++	gta_resume_panel();
++	CHECK(!wake_count, "no response");
++	power_state = 0x98;
++	gta_resume_panel();
++	CHECK(wake_count == 1 && power_state == 0x9c, "display on");
++	power_state = 0x90;
++	gta_resume_panel();
++	CHECK(wake_count == 3 && power_state == 0x9c, "sleep exit and display on");
++	m.erring = true;
++	power_state = 0x98;
++	gta_resume_panel();
++	CHECK(wake_count == 3 && !m.errors, "reject DSI error %s", m.error);
++}
++
+ static void
+@@ -910,3 +948,3 @@ main(int argc, char **argv)
+ 		{ "controller_2_2", controller_2_2 }, { "controller_2_1", controller_2_1 },
+-		{ "controller_off", controller_off }, { "panel_of_the_other_mode", panel_of_the_other_mode }, { "video_panel", video_panel }, { "look_only", look_only }, { "look_only_clocks_off", look_only_clocks_off },
++		{ "controller_off", controller_off }, { "panel_of_the_other_mode", panel_of_the_other_mode }, { "gta_panel", gta_panel }, { "video_panel", video_panel }, { "look_only", look_only }, { "look_only_clocks_off", look_only_clocks_off },
+ 		{ "off_by_default", off_by_default }, { "display_unpowered", display_unpowered },
+diff --git a/workbench/backlight_test.c b/workbench/backlight_test.c
+index 4256452..ed7af58 100644
+--- a/workbench/backlight_test.c
++++ b/workbench/backlight_test.c
+@@ -152,2 +152,7 @@ test_dcs(void)
+ 	CHECK(w[1] == 0xffff0751u, "payload %08x", w[1]);
++	/* gta4l NT36523 TXD INX: inverted-dbv, 12-bit brightness. */
++	n = bl_dcs_brightness_words(131, 2, false, 0, w, &length);
++	CHECK(n == 2 && (w[1] & 0xffffffu) == 0x830051u, "gta4l restore 51 00 83");
++	n = bl_dcs_brightness_words(4095, 2, false, 0, w, &length);
++	CHECK(n == 2 && (w[1] & 0xffffffu) == 0xff0f51u, "gta4l max 51 0f ff");
+ 	n = bl_dcs_brightness_words(0x133, 2, true, 0, w, &length);
+diff --git a/workbench/gic_v3_irq_test.c b/workbench/gic_v3_irq_test.c
+index 10ecfc4..cd408e4 100644
+--- a/workbench/gic_v3_irq_test.c
++++ b/workbench/gic_v3_irq_test.c
+@@ -235,2 +235,22 @@ take_interrupts(void)
+ 
++/* Inject the hardware ID independently of the interrupt driver's definition. */
++static void
++virtual_timer_route(void)
++{
++#if defined(HAKIOS_GTA4L) && HAKIOS_GTA4L
++	const unsigned timer = 19, other = 27;
++#else
++	const unsigned timer = 27, other = 19;
++#endif
++	controller(0x1f);
++	CHECK(init(), "bring-up panicked: %s", panic_text);
++	uint32_t enabled = reg32(gicr_mem, 0x20000 + GICR_ISENABLER0);
++	CHECK((enabled & ((1u << timer) | (1u << other))) == (1u << timer),
++	    "timer INTID %u expected, enable mask %#x", timer, enabled);
++	nwrites = 0;
++	iar_queue[iar_count++] = timer;
++	take_interrupts();
++	CHECK(timer_ticks == 1 && written("ICC_EOIR1_EL1", timer), "INTID %u should tick and end", timer);
++}
++
+ /*
+@@ -349,2 +369,3 @@ main(int argc, char **argv)
+ 	static const struct { const char *name; void (*run)(void); } scenarios[] = {
++		{ "virtual_timer_route", virtual_timer_route },
+ 		{ "espi_ended", espi_ended }, { "lpi_ended", lpi_ended }, { "special_not_ended", special_not_ended },
+diff --git a/workbench/run.sh b/workbench/run.sh
+index 2cdf14e..18b6ff3 100755
+--- a/workbench/run.sh
++++ b/workbench/run.sh
+@@ -155,2 +155,10 @@ for test in bt_uart_test bt_hci_test bt_qca_test bt_queue_test bt_host_test bt_w
+ 	fi
++	if [ "$test" = gic_v3_irq_test ]; then
++		echo "== $test (host, SM-T505N virtual timer)"
++		if "$CC" "${DRIVER_FLAGS[@]}" "${SANITIZE[@]}" -DHAKIOS_GTA4L=1 "$source" -o "$WORK/$test.gta4l"; then
++			scenarios "" "$WORK/$test.gta4l"
++		else
++			failed=1
++		fi
++	fi
+ 	if command -v aarch64-linux-gnu-gcc > /dev/null && command -v qemu-aarch64 > /dev/null; then

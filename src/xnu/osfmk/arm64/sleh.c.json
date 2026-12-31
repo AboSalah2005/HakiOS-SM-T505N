@@ -1,0 +1,36 @@
+{
+  "base": "478062e162a9de8dd62bdf4decc855a263af70fe0a7c32484ea3e926f7ad0d89",
+  "result": "4b5a6b2b7a313454c5ff064e12855d9ab8639cf302289450537d129f9d2f524e",
+  "edits": [
+    [
+      771,
+      771,
+      [
+        "#include \"slots.h\"\n",
+        "static __attribute__((cold,noinline)) void\n",
+        "hk_first_record(arm_saved_state_t *state, uint64_t esr, vm_offset_t far)\n",
+        "{\n",
+        "\tchar line[200];\n",
+        "\tuint64_t ia = 0, ga = 0;\n",
+        "#if HAS_STD_PAC        /* hakios: no key registers on an ARMv8.2 core */\n",
+        "\t__asm__ volatile (\"mrs %0, APIAKeyLo_EL1\" : \"=r\" (ia));\n",
+        "\t__asm__ volatile (\"mrs %0, APGAKeyLo_EL1\" : \"=r\" (ga));\n",
+        "#endif\n",
+        "\tsnprintf(line, sizeof(line), \"hakios: user exception esr=0x%llx far=0x%lx pc=0x%llx lr=0x%llx sp=0x%llx ia key %s\\n\",\n",
+        "\t    esr, far, get_saved_state_pc(state), get_saved_state_lr(state), get_saved_state_sp(state), ia ? \"set\" : \"zero\");\n",
+        "\tloader_log_line(line);\n",
+        "\t(void)ga;\n",
+        "}\n",
+        "\n"
+      ]
+    ],
+    [
+      810,
+      823,
+      [
+        "        if (__builtin_expect(hk_take_slot(), 0)) {\n",
+        "            hk_first_record(state, esr, far);\n"
+      ]
+    ]
+  ]
+}

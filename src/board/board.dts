@@ -1,0 +1,87 @@
+/dts-v1/;
+
+// Samsung Galaxy Tab A7 LTE SM-T505N. Started by tools/boards.py new from gta4l-live.dts.
+// Every value here is to be checked against the device before it is relied on (Documentation/porting.md).
+/ {
+	name = "gta4l";                         // what the loader puts in /chosen/darwin-board
+	description = "Samsung Galaxy Tab A7 LTE SM-T505N";
+	soc = "sm6115";
+
+	// Nothing yet: a feature is listed once its driver has been seen to work on this board
+	// (Documentation/porting.md goes through them in the order to try).
+	features = "display-scan";
+
+	// From the gta4l Mu-Silicium platform used by the independently device-tested UniXNU port.
+	// This describes firmware and packaging; it does not mean a HakiOS image has been built or tested.
+	loader {
+		fb-base = <0x5c000000>;          // GOP framebuffer, 1200x2000; exact-device port reports this address
+	};
+
+	// Device-local GPT data is intentionally omitted from the public source tree.
+	// Supply verified type/unique GUIDs and sector bounds in a private build overlay.
+	storage {
+		partition-name = "userdata";
+		type-guid = "REPLACE_WITH_VERIFIED_GPT_GUID";
+		unique-guid = "REPLACE_WITH_DEVICE_UNIQUE_GUID";
+		first-lba = <0>;
+		last-lba = <0>;
+		block-size = <0>;
+		write-first = <0>;
+		write-end = <0>;
+	};
+
+	uefi {
+		fd-base = <0x5fc00000>;          // gta4l UEFI FD base from its Mu-Silicium MemoryMapLib
+		fd-size = <0x300000>;            // reserved UEFI FD window
+		header-version = <1>;             // Same-device UniXNU reference reports Android boot v1 for Samsung ABL
+		page-size = <4096>;               // Same-device packaged boot image uses 4096-byte pages
+		android-base = <0x40000000>;     // T505N ABL memory map
+		kernel-offset = <0x8000>;
+		ramdisk-offset = <0x01000000>;
+		tags-offset = <0x100>;
+	};
+
+	// Current Android 17 bootargs select NT36523 TXD INX (`msm_drm.dsi_display0`).
+	// Panel properties are from the matching SM-T505N DT; the live DTB itself is root-only.
+	backlight {
+		type = "dcs";
+		panel-mode = "video";
+		min = <45>;
+		max = <4095>;
+		restore = <131>;
+		bytes = <2>;
+		byte-order = "msb-first"; // NT36523 TXD INX has qcom,mdss-dsi-bl-inverted-dbv
+	};
+
+	// The keys on the PMICs, for the feature "buttons-pmic": SPMI slave << 8 | the high byte of the
+	// peripheral's registers.
+	buttons {
+		pon = <0x008>;
+		pon-name = "the PM6125's power-on block";
+		volume-up = <0x0c4>;
+		volume-up-name = "GPIO5 of the PM6125";
+	};
+
+	// The touch controller's wiring, for a feature "touch-...": its reset and its interrupt are from the tree, and the serial engine it is on;
+	// the engine's clocks and votes, the bus's pins and the supplies are yours to fill in
+	// (arch/arm64/boot/dts/_template/board.dts says where each is).
+	// touch {
+		// serial-engine = <0x04a80000>;
+		// interrupt = <80>;
+		// reset = <31>;
+		// coordinates = <1200 2000>;
+	// };
+
+	// The audio DSP, for the feature "adsp": its reserved memory is from the tree; the directory with
+	// this phone's adsp.mdt and its parts is yours to name (arch/arm64/boot/dts/_template/board.dts).
+	// adsp {
+		// firmware = "fw-audio-gta4l";
+		// memory = <0x53800000>;
+		// memory-size = <0x01e00000>;
+	// };
+
+	// The microphones' codec, for the feature "mic-wcd938x": its reset pin is from the tree.
+	mic {
+		codec-reset = <92>;
+	};
+};

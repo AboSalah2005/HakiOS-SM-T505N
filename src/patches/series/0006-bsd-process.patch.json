@@ -1,0 +1,240 @@
+{
+  "base": "12c09c63c5e5c8ed3f8419b0b69029b657ff630376cb0dc3ce8cbe4c60a97f60",
+  "result": "784ffe03deb8068988ad9e2e9b66675ba3e0990435a1f0f985f6e0b0f52037ef",
+  "edits": [
+    [
+      639,
+      640,
+      [
+        "@@ -3124,6 +3225,13 @@ exec_activate_image(struct image_params *imgp)\n",
+        " bad:\n",
+        " \tproc_transend(p, 0);\n",
+        "+\t/* The activation path is still owned here. execargs_free clears it before spawn returns. */\n",
+        "+\tif ((error == EACCES || error == EPERM) && imgp->ip_strings && exec_failure_logged()) {\n",
+        "+\t\tchar line[256];\n",
+        "+\t\tsnprintf(line, sizeof(line), \"hakios: exec activation error %d uid %d caller %.32s target %.144s\\n\",\n",
+        "+\t\t    error, kauth_getuid(), proc_best_name(current_proc()), imgp->ip_strings);\n",
+        "+\t\tloader_log_line(line);\n",
+        "+\t}\n",
+        " \n",
+        " bad_notrans:\n",
+        " \tif (imgp->ip_strings) {\n",
+        " \t\texecargs_free(imgp);\n",
+        "@@ -3517,6 +3625,57 @@ exec_handle_exception_port_actions(const struct image_params *imgp,\n"
+      ]
+    ],
+    [
+      697,
+      698,
+      [
+        "@@ -3587,7 +3746,7 @@ exec_handle_file_actions(struct image_params *imgp, short psa_flags)\n"
+      ]
+    ],
+    [
+      706,
+      707,
+      [
+        "@@ -3963,6 +4122,21 @@ spawn_coalitions_release_all(coalition_t coal[COALITION_NUM_TYPES])\n"
+      ]
+    ],
+    [
+      728,
+      729,
+      [
+        "@@ -3970,10 +4144,12 @@ spawn_validate_persona(struct _posix_spawn_persona_info *px_persona)\n"
+      ]
+    ],
+    [
+      745,
+      746,
+      [
+        "@@ -3981,17 +4157,67 @@ spawn_validate_persona(struct _posix_spawn_persona_info *px_persona)\n"
+      ]
+    ],
+    [
+      818,
+      819,
+      [
+        "@@ -4038,7 +4264,36 @@ spawn_persona_adopt(proc_t p, struct _posix_spawn_persona_info *px_persona)\n"
+      ]
+    ],
+    [
+      856,
+      857,
+      [
+        "@@ -4333,6 +4588,8 @@ int\n"
+      ]
+    ],
+    [
+      860,
+      860,
+      [
+        "+\tbool hk_activation_failed = false;\n"
+      ]
+    ],
+    [
+      864,
+      865,
+      [
+        "@@ -4452,6 +4709,28 @@ posix_spawn(proc_t ap, struct posix_spawn_args *uap, int32_t *retval)\n"
+      ]
+    ],
+    [
+      893,
+      894,
+      [
+        "@@ -4891,6 +5170,7 @@ do_fork1:\n"
+      ]
+    ],
+    [
+      901,
+      902,
+      [
+        "@@ -4912,6 +5192,7 @@ do_fork1:\n"
+      ]
+    ],
+    [
+      909,
+      910,
+      [
+        "@@ -4953,6 +5234,7 @@ do_fork1:\n"
+      ]
+    ],
+    [
+      917,
+      918,
+      [
+        "@@ -4974,6 +5256,7 @@ do_fork1:\n"
+      ]
+    ],
+    [
+      925,
+      926,
+      [
+        "@@ -5052,6 +5335,7 @@ do_fork1:\n"
+      ]
+    ],
+    [
+      933,
+      934,
+      [
+        "@@ -5063,6 +5347,8 @@ do_fork1:\n"
+      ]
+    ],
+    [
+      939,
+      939,
+      [
+        "+\thk_activation_failed = error != 0;\n"
+      ]
+    ],
+    [
+      941,
+      942,
+      [
+        "@@ -5219,6 +5505,10 @@ bad_px_sa:\n"
+      ]
+    ],
+    [
+      945,
+      946,
+      [
+        "+\tif (!hk_activation_failed && (error == EACCES || error == EPERM) && exec_failure_logged()) {\n"
+      ]
+    ],
+    [
+      952,
+      953,
+      [
+        "@@ -5282,6 +5572,7 @@ bad:\n"
+      ]
+    ],
+    [
+      960,
+      961,
+      [
+        "@@ -5325,8 +5616,11 @@ bad:\n"
+      ]
+    ],
+    [
+      972,
+      973,
+      [
+        "@@ -5358,6 +5652,7 @@ bad:\n"
+      ]
+    ],
+    [
+      980,
+      981,
+      [
+        "@@ -5411,6 +5706,7 @@ bad:\n"
+      ]
+    ],
+    [
+      988,
+      989,
+      [
+        "@@ -5473,6 +5769,7 @@ bad:\n"
+      ]
+    ],
+    [
+      996,
+      997,
+      [
+        "@@ -5537,6 +5834,7 @@ bad:\n"
+      ]
+    ],
+    [
+      1004,
+      1005,
+      [
+        "@@ -5765,6 +6063,9 @@ bad:\n"
+      ]
+    ],
+    [
+      1008,
+      1009,
+      [
+        "+\tif (!hk_activation_failed && (error == EACCES || error == EPERM) && exec_failure_logged()) {\n"
+      ]
+    ],
+    [
+      1014,
+      1015,
+      [
+        "@@ -6724,16 +7025,148 @@ bad:\n"
+      ]
+    ],
+    [
+      1131,
+      1132,
+      [
+        "+\t\t\t\tchar line[160];\n",
+        "+\t\t\t\tsnprintf(line, sizeof(line), \"exec: %.*s refused (boot-arg exec_deny)\\n\", (int)namelen, name);\n",
+        "+\t\t\t\tprintf(\"%s\", line);\n",
+        "+\t\t\t\tloader_log_line(line);\n"
+      ]
+    ],
+    [
+      1160,
+      1161,
+      [
+        "@@ -6897,6 +7330,114 @@ exec_extract_strings(struct image_params *imgp)\n"
+      ]
+    ],
+    [
+      1275,
+      1276,
+      [
+        "@@ -7789,11 +8330,33 @@ handle_mac_transition:\n"
+      ]
+    ],
+    [
+      1314,
+      1315,
+      [
+        "@@ -8767,6 +9330,11 @@ process_signature(proc_t p, struct image_params *imgp)\n"
+      ]
+    ]
+  ]
+}

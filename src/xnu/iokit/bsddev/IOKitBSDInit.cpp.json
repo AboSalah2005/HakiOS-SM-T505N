@@ -1,0 +1,29 @@
+{
+  "base": "cb8a96601c4e9899c9f9aad37b60be85058495696afc5acfc7ba15baf2d63cae",
+  "result": "43c842a1011ee858063dadf6d98e78af136b4015c2e09808bf6ae82ec61db1a5",
+  "edits": [
+    [
+      65,
+      65,
+      [
+        "#include \"dims.h\"\n",
+        "extern void h24_resident(const uint8_t *, uint64_t);\n"
+      ]
+    ],
+    [
+      798,
+      799,
+      [
+        "\t\t\t\t/* The immutable sidecar belongs to this RAM boot only. Never expose\n",
+        "                 * those pages through md0, even if validation later fails. */\n",
+        "                uintptr_t vbase=ml_static_ptovirt(ramdParms[0]);\n",
+        "                uint64_t bytes=ramdParms[1];\n",
+        "                if(bytes==H24_MD+H24_SIDE){\n",
+        "                    h24_resident((const uint8_t *)(vbase+H24_MD),H24_SIDE);\n",
+        "                    bytes=H24_MD;\n",
+        "                }\n",
+        "                (void)mdevadd(-1, vbase >> 12, (unsigned int)(bytes >> 12), 0);\n"
+      ]
+    ]
+  ]
+}

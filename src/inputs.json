@@ -1,0 +1,22 @@
+{
+  "ref_meta": [
+    6860,
+    "33b828762ee06ffe382c17b6a4c7ac427e90d513919598758516c2c08a9ed1ae"
+  ],
+  "ref_zap": [
+    2096,
+    "84c657996f3ec60a90d0c7223faad9b0700074fe00dc55596e0d3ba69b914d33"
+  ],
+  "ref_sqe": [
+    32260,
+    "be5d5d1db2b4b4f33e0f8aa3cfcaa9145ea97cf447cbd8c8b5cb8e86e9b6e082"
+  ],
+  "ntfw": [
+    196608,
+    "8aad53ca0c992f81ac345bf3c52bde2e265bcf4b74458cf7cc30d54f64de77e7"
+  ],
+  "sample": [
+    32,
+    "b84248185a6cbe4eb7c7d6786739ebcc66d9fcc541efdb9df3825d25973a3015"
+  ]
+}

@@ -6,7 +6,7 @@
 
 [Project overview](docs/english.md) · [Boot history](docs/history.md) · [Graphics](docs/graphics.md) · [Performance](docs/performance.md) · [Results](docs/results.md) · [Next tests](docs/validation.md)
 
-> Engineering notes from one physical device, through December 26, 2026, according to the test host clock. This repository contains documentation, selected measurements and analysis tools. It distributes no Apple OS images, flashing packages or device backups.
+> Engineering notes and source export from one physical device, through December 26, 2026, according to the test host clock. This repository includes HakiOS changes, board and driver sources, test tools, documentation and selected measurements. It does not distribute Apple OS images, full Apple source trees, device firmware, flashing packages or device backups.
 
 ## What the tablet displayed
 
@@ -48,5 +48,6 @@ Each sample is roughly 15 seconds apart. The counter can plateau while the scree
 4. [Experiment log](docs/results.md) connects each measurement to its observation window and build hashes.
 5. [Validation and rollback](docs/validation.md) defines the next controlled test and acceptance criteria.
 6. [Evidence index](docs/sources.md) identifies the source captures and explains how to verify them locally.
+7. [Source and build guide](docs/source-build.md) describes the exported code, private inputs, component builds and RAM-only test path.
 
 Independent experimental project. Apple, Samsung and Qualcomm trademarks belong to their respective owners.

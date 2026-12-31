@@ -1,0 +1,5 @@
+# T505N host-built recovery loader: put XNUP at the gta4l reserved address and
+# refuse every persistent write path until a separately reviewed boot image is
+# explicitly approved for hardware use.
+. "$HAKIOS/build.config.loader"
+export LOADER_CFLAGS="${LOADER_CFLAGS:-} -DPAYLOAD_BASE=0x74000000ULL -DHAKIOS_DISABLE_PARTITION_WRITES -DHAKIOS_GTA4L_NO_PAN_UAO"

@@ -1,0 +1,14 @@
+# SM-T505N / SM6115 uses ARMv8.0 Cortex-A73/A53 cores. Keep the common arm64
+# machine settings, use the conservative bring-up driver set, and emit no LSE.
+# Pass XNU_CPU_FLAGS explicitly in the environment only for a reviewed override.
+_gta4l_kconfig=${KCONFIG_FRAGMENTS:-}
+. "$HAKIOS/build.config.arm64"
+export KCONFIG_FRAGMENTS=${_gta4l_kconfig:-bringup}
+# Keep the timer route and ARMv8.0 platform definitions even with custom tuning.
+XNU_CPU_FLAGS=${XNU_CPU_FLAGS:--march=armv8-a -mtune=cortex-a73}
+case " $XNU_CPU_FLAGS " in
+    *" -DHAKIOS_GTA4L=1 "*) ;;
+    *) XNU_CPU_FLAGS="$XNU_CPU_FLAGS -DHAKIOS_GTA4L=1" ;;
+esac
+export XNU_CPU_FLAGS
+unset _gta4l_kconfig

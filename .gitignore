@@ -10,3 +10,15 @@ __pycache__/
 *.dylib
 *.zip
 .env
+.local/
+*.o
+*.obj
+*.cpo
+*.kernel
+*.apfs
+ntfw.h
+pinned.h
+identity.h
+*.manifest
+*.raw
+.env.*

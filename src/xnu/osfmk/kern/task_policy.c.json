@@ -1,0 +1,14 @@
+{
+  "base": "47e6b57b8b4d2da08bbeb44801a5a00f4de6be69161edae9c973fb425aa514ad",
+  "result": "a8b29ca01acf5bdb07310b741a83e1d47a01ca4af455a7db2b73b110cf13e38c",
+  "edits": [
+    [
+      4131,
+      4131,
+      [
+        "\n",
+        "#include \"scoped.h\"\n"
+      ]
+    ]
+  ]
+}

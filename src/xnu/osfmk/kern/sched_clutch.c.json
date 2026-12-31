@@ -1,0 +1,29 @@
+{
+  "base": "4a2d1f0d5b5de65af50a66e3d9d79791c5ceccdf2d01c8b979f22f8218f9b887",
+  "result": "e14bb2bf66569601efd1c4b07b0d06f49f0588b2f64a80fcf8940ec410480cfb",
+  "edits": [
+    [
+      6385,
+      6386,
+      [
+        "\t\tprintf(\"r19-edge: set=%d type=%d mask=%llx boot=%u\\n\", i, (int)set->pset_type,\n"
+      ]
+    ],
+    [
+      6489,
+      6490,
+      [
+        "\t\t\t\t/* GTA4L: allow weighted utility overflow and idle P stealing.\n",
+        "                 * Keep the graph monotonic across higher QoS buckets. BG\n",
+        "                 * stays on E. No change to bound threads or the RT graph. */\n",
+        "#if defined(HAKIOS_GTA4L)\n",
+        "                if (sched_num_psets == 2 && src_pset->pset_type == PSET_AMP_E &&\n",
+        "                    dst_pset->pset_type == PSET_AMP_P && bucket <= TH_BUCKET_SHARE_UT) {\n",
+        "                    edge_config = weighted_spill;\n",
+        "                }\n",
+        "#endif\n",
+        "                sched_edge_config_set(src_pset_id, dst_pset_id, bucket, edge_config);\n"
+      ]
+    ]
+  ]
+}

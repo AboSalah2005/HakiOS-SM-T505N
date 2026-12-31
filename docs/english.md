@@ -21,4 +21,4 @@ The first 12 samples ended at 184 frames for M and 172 for N. These are cumulati
 
 [Measurements](results.md) · [M](../evidence/R31M.json) · [N](../evidence/R31N.json) · [Validation protocol](validation.md) · [Evidence index](sources.md)
 
-Documentation only. No firmware, operating system images, private device backups or raw logs are distributed.
+The repository also contains the source export and component build guide. No firmware, operating system images, private device backups or raw logs are distributed. See [source and build guide](source-build.md).

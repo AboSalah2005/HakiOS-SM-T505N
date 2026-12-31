@@ -1,0 +1,126 @@
+{
+  "base": "b94376c483bd53f9e45c8671f4fd503eeb86033a306becf7a72d895a4f9e3dc5",
+  "result": "306689dc7afd82016138671d6f9aed6c4f577c887ea79de9176e495c592bf369",
+  "edits": [
+    [
+      39,
+      39,
+      [
+        "    bool h24;\n"
+      ]
+    ],
+    [
+      44,
+      44,
+      [
+        "static int h24_volume(void *, uint64_t, void *, size_t);\n"
+      ]
+    ],
+    [
+      47,
+      47,
+      [
+        "    if (((struct apfs_devctx *)ctx)->h24) return h24_volume(ctx,off,buf,len);\n"
+      ]
+    ],
+    [
+      94,
+      94,
+      [
+        "    if (((struct apfs_devctx *)ctx)->h24) return h24_volume(ctx,off,buf,len);\n"
+      ]
+    ],
+    [
+      149,
+      149,
+      [
+        "#include <libkern/crypto/sha2.h>\n",
+        "#include \"libdeflate/libdeflate.h\"\n",
+        "static const uint8_t *h24_image;\n",
+        "static uint64_t h24_length;\n",
+        "void h24_resident(const uint8_t *,uint64_t);\n",
+        "void h24_resident(const uint8_t *p,uint64_t n){ h24_image=p; h24_length=n; }\n",
+        "static int h24_hash(const uint8_t *p,size_t len,const uint8_t *expected){\n",
+        " SHA256_CTX c;\n",
+        " uint8_t digest[32];\n",
+        " SHA256_Init(&c);\n",
+        " SHA256_Update(&c,p,len);\n",
+        " SHA256_Final(digest,&c);\n",
+        " return !memcmp(expected,digest,32);\n",
+        "}\n",
+        "static int h24_source(void *ctx,uint64_t off,uint8_t *dst,size_t len){\n",
+        " struct apfs_devctx base=*(struct apfs_devctx *)ctx;\n",
+        " base.h24=false;\n",
+        " base.dc_base=0;\n",
+        " return apfs_dev_read_data(&base,off,dst,len);\n",
+        "}\n",
+        "#define h24_alloc(n) kalloc_data((n),Z_WAITOK)\n",
+        "#define h24_free(p,n) kfree_data((p),(n))\n",
+        "#include \"read.h\"\n",
+        "static int h24_volume(void *ctx,uint64_t off,void *buf,size_t len){\n",
+        " return h24_read(h24_image,ctx,off,buf,len);\n",
+        "}\n",
+        "\n"
+      ]
+    ],
+    [
+      1008,
+      1009,
+      [
+        "apfs_mount_common(mount_t mp, vnode_t devvp, vfs_context_t ctx, uint32_t container, int volume, bool h24)\n"
+      ]
+    ],
+    [
+      1050,
+      1050,
+      [
+        "    dc->h24=h24;\n"
+      ]
+    ],
+    [
+      1231,
+      1232,
+      [
+        "\treturn apfs_mount_common(mp, devvp, ctx, c, v, false);\n"
+      ]
+    ],
+    [
+      1255,
+      1255,
+      [
+        "    bool h24 = false;\n"
+      ]
+    ],
+    [
+      1276,
+      1276,
+      [
+        "        if (!strcmp(path,\"/dev/ufs_userdata,h24cache\")) {\n",
+        "            if (!vfs_isrdonly(mp) || proc_pid(current_proc())!=1 ||\n",
+        "                h24_attach(h24_image,h24_length)!=0) {\n",
+        "                kfree_data(path,MAXPATHLEN);\n",
+        "                return EIO;\n",
+        "            }\n",
+        "            *opt=0;\n",
+        "            opt=NULL;\n",
+        "            h24=true;\n",
+        "            printf(\"h24: read-only platform volume verified %llu pages\\n\",H24_N);\n",
+        "        }\n"
+      ]
+    ],
+    [
+      1327,
+      1328,
+      [
+        "\t\t\terror = apfs_mount_common(mp, vp, ctx, container, volume, h24);\n"
+      ]
+    ],
+    [
+      1334,
+      1334,
+      [
+        "                    if(h24) strlcpy(opts,\",h24cache\",sizeof(opts));\n"
+      ]
+    ]
+  ]
+}

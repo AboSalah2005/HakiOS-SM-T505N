@@ -1,0 +1,46 @@
+{
+  "base": "0aac3c40e10f3ff4a832d29b0d92411d273daca6c9f674b84500b26675b5c19c",
+  "result": "42cc96bb688708eb633d9780093a614c92f83bb81043f3e6534c2eebaf5aeee8",
+  "edits": [
+    [
+      3,
+      4,
+      [
+        "@@ -564,7 +564,18 @@ static uint32_t         gDarkWakeFlags = kDarkWakeFlagPromotionEarly;\n"
+      ]
+    ],
+    [
+      23,
+      24,
+      [
+        "@@ -1762,6 +1773,13 @@ IOPMrootDomain::start( IOService * nub )\n"
+      ]
+    ],
+    [
+      37,
+      38,
+      [
+        "@@ -7809,7 +7827,7 @@ IOPMrootDomain::checkSystemSleepAllowed( IOOptionBits options,\n"
+      ]
+    ],
+    [
+      189,
+      190,
+      [
+        "@@ -39,9 +43,23 @@ const char * gIOKernelConfigTables =\n",
+        "     \"     'IOProviderClass' = IOPlatformExpertDevice;\"\n",
+        "     \"     'IOProbeScore'    = 0:32;\"\n",
+        "     \"   },\"\n",
+        "+#if defined(ARM64_BOARD_CONFIG_BCM2837)\n",
+        "+    \"   {\"\n",
+        "+    \"     'IOClass'         = IOWatchdog;\"\n",
+        "+    \"     'IOProviderClass' = IOResources;\"\n",
+        "+    \"     'IOMatchCategory' = IOWatchdog;\"\n",
+        "+    \"   },\"\n",
+        "+#endif\n",
+        "     \"   {\"\n",
+        "     \"     'IOClass'         = IOExclaveProxy;\"\n"
+      ]
+    ]
+  ]
+}

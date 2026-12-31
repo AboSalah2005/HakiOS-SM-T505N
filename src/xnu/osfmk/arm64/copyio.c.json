@@ -1,0 +1,35 @@
+{
+  "base": "3be70427aebd03f130de44ca06db5adcbf16a9576fa43b9ccc47a50f29930456",
+  "result": "00cb14f3c3de77c4eaa6cd45a05eb167e613eb02cca38b627b4091d8c44810c6",
+  "edits": [
+    [
+      433,
+      433,
+      [
+        "extern int gta_exchange_1(user_addr_t, uint64_t, uint64_t, uint64_t *, unsigned, uint64_t, uint64_t);\n",
+        "extern int gta_exchange_2(user_addr_t, uint64_t, uint64_t, uint64_t *, unsigned, uint64_t, uint64_t);\n",
+        "extern int gta_exchange_4(user_addr_t, uint64_t, uint64_t, uint64_t *, unsigned, uint64_t, uint64_t);\n",
+        "extern int gta_exchange_8(user_addr_t, uint64_t, uint64_t, uint64_t *, unsigned, uint64_t, uint64_t);\n",
+        "extern int gta_exchange_16(user_addr_t, uint64_t, uint64_t, uint64_t *, unsigned, uint64_t, uint64_t);\n",
+        "int gta_exchange(user_addr_t addr, uint64_t a,uint64_t b,uint64_t *old,unsigned op,uint64_t hi,uint64_t newhi,unsigned bytes);\n",
+        "int gta_exchange(user_addr_t addr, uint64_t a,uint64_t b,uint64_t *old,unsigned op,uint64_t hi,uint64_t newhi,unsigned bytes)\n",
+        "{\n",
+        "    vm_map_t map=current_thread()->map;\n",
+        "    if(op>9 || (bytes==16 && op!=9)) return EINVAL;\n",
+        "    int e=copy_validate(map,addr,0,bytes,COPYIO_OUT|COPYIO_ATOMIC|COPYIO_VALIDATE_USER_ONLY);\n",
+        "    if(e) return e;\n",
+        "    user_addr_t guarded=copy_ensure_address_space_spec(map,addr);\n",
+        "    switch(bytes) {\n",
+        "case 1: return WRAP_COPYIO_PAN(USER_ACCESS_WRITE, map, gta_exchange_1(guarded,a,b,old,op,hi,newhi));\n",
+        "case 2: return WRAP_COPYIO_PAN(USER_ACCESS_WRITE, map, gta_exchange_2(guarded,a,b,old,op,hi,newhi));\n",
+        "case 4: return WRAP_COPYIO_PAN(USER_ACCESS_WRITE, map, gta_exchange_4(guarded,a,b,old,op,hi,newhi));\n",
+        "case 8: return WRAP_COPYIO_PAN(USER_ACCESS_WRITE, map, gta_exchange_8(guarded,a,b,old,op,hi,newhi));\n",
+        "case 16: return WRAP_COPYIO_PAN(USER_ACCESS_WRITE, map, gta_exchange_16(guarded,a,b,old,op,hi,newhi));\n",
+        "\n",
+        "    default:return EINVAL;\n",
+        "    }\n",
+        "}\n"
+      ]
+    ]
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "base": "946f1853fe0818e63d6ac6d709863975e71067655fe4c048fdb63203d8203651",
+  "result": "ce4cb19ae36070e7602e4a55d7ffd8f8df6a175672909c8c40eb8316f4c0cdfe",
+  "edits": [
+    [
+      425,
+      425,
+      [
+        "    static unsigned paired_samples;\n",
+        "    bool observe_mc = !strcmp(ustacks_name,\"SpringBoard\") && paired_samples < 8;\n",
+        "    if(observe_mc)paired_samples++;\n"
+      ]
+    ],
+    [
+      436,
+      437,
+      [
+        "\t\tif (count < 8 && proc != NULL && (strncmp(proc_name_address(proc), ustacks_name, sizeof(ustacks_name)) == 0 || (strcmp(ustacks_name, \"SpringBoard\")==0 && (strcmp(proc_name_address(proc), \"backboardd\")==0 || (observe_mc && !strcmp(proc_name_address(proc),\"profiled\")))))) {\n"
+      ]
+    ]
+  ]
+}

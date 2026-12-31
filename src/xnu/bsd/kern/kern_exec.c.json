@@ -1,0 +1,41 @@
+{
+  "base": "079eb877b2129556f03ecb8701e71f7dd3075b4f200e617efa21cba4bb6f68cb",
+  "result": "b6e116794af74846260fd01ad770c8e26700b6d9d7d88787ae2643025c734a4a",
+  "edits": [
+    [
+      1970,
+      1970,
+      [
+        "#include \"r5budget.h\"\n",
+        "static TUNABLE(uint32_t, gta_ui_budget, \"gta_ui_budget\", 0);\n"
+      ]
+    ],
+    [
+      5774,
+      5774,
+      [
+        "\n"
+      ]
+    ],
+    [
+      5818,
+      5819,
+      [
+        "        task_set_main_thread_qos(new_task, main_thread);\n",
+        "        if (gta_ui_budget == 1 && new_task && p && proc_task(p)==new_task) {\n",
+        "            r5_apply(p,new_task);\n",
+        "        }\n"
+      ]
+    ],
+    [
+      6575,
+      6576,
+      [
+        "        task_set_main_thread_qos(new_task, main_thread);\n",
+        "        if (gta_ui_budget == 1 && new_task && p && proc_task(p)==new_task) {\n",
+        "            r5_apply(p,new_task);\n",
+        "        }\n"
+      ]
+    ]
+  ]
+}

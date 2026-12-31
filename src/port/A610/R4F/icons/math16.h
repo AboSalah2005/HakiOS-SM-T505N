@@ -1,0 +1,71 @@
+/* Integer-only binary16 operations for the RenderBox inner loops. */
+typedef unsigned __int128 U128;
+typedef __int128 I128;
+enum uiop { ADD, MUL, DIV, FMAH };
+static uint64_t units(uint16_t h){
+    unsigned e=(h>>10)&31;
+    return e ? (uint64_t)(1024+(h&1023))<<(e-1) : h&1023;
+}
+static uint16_t rounded_h(unsigned sign,U128 n,int scale,uint32_t *f){
+    if(!n)return sign;
+    uint64_t hi=n>>64;
+    int top=hi?127-__builtin_clzll(hi):63-__builtin_clzll((uint64_t)n);
+    int e=top-scale, shift=e< -14?scale-24:top-10;
+    U128 q;
+    if(shift>0){
+        U128 mid=(U128)1<<(shift-1), rem=n&((mid<<1)-1);
+        q=n>>shift;
+        if(rem)*f|=e< -14?24:16;
+        q+=rem>mid||(rem==mid&&(q&1));
+    }else q=n<<(-shift);
+    unsigned val=(e< -14?0:(e+14)*1024)+(unsigned)q;
+    if(val>=0x7c00){*f|=20;val=0x7c00;}
+    return sign|val;
+}
+static uint16_t bad_h(uint32_t*f){*f|=1;return 0x7e00;}
+static uint16_t quiet_h(uint16_t a,uint32_t*f){
+    if(!(a&512))*f|=1;
+    return a|512;
+}
+static uint16_t lane_h(enum uiop op,uint16_t a,uint16_t b,uint16_t c,uint32_t*f){
+    unsigned x=a&32767,y=b&32767,s=a&32768,t=b&32768;
+    bool fused=op==FMAH;
+    unsigned z=fused?(c&32767):0;
+    bool invalid=(x==31744&&!y)||(y==31744&&!x);
+    if(z>31744&&!(c&512))return quiet_h(c,f);
+    if(x>31744&&!(a&512))return quiet_h(a,f);
+    if(y>31744&&!(b&512))return quiet_h(b,f);
+    if(z>31744)return invalid?bad_h(f):c;
+    if(x>31744||y>31744){
+        
+        return x>31744?a:b;
+    }
+    unsigned sign=s^t;
+    if(op==DIV){
+        if((!x&&!y)||(x==31744&&y==31744))return bad_h(f);
+        if(x==31744)return sign|31744;
+        if(!y){*f|=2;return sign|31744;}
+        if(!x||y==31744)return sign;
+        uint64_t n=units(a),d=units(b);int p=16;
+        while(n<d){n<<=1;p++;}
+        while(n>=d*2){d<<=1;p--;}
+        n<<=16;
+        return rounded_h(sign,(n/d)|((n%d)!=0),p,f);
+    }
+    if(op==ADD){
+        if(x==31744&&y==31744&&sign)return bad_h(f);
+        if(x==31744||y==31744)return (x==31744?a:b);
+        int64_t l=units(a),r=units(b),v=(s?-l:l)+(t?-r:r);
+        return rounded_h(v<0?32768:v?0:s&t,v<0?-v:v,24,f);
+    }
+    if(invalid)return bad_h(f);
+    if(x==31744||y==31744){
+        if(z==31744&&((c^sign)&32768))return bad_h(f);
+        return (sign)|31744;
+    }
+    if(z==31744)return c;
+    I128 p=(I128)units(a)*units(b);
+    if(!fused)return rounded_h(sign,p,48,f);
+    I128 add=(I128)units(c)<<24,v=(sign?-p:p)+((c&32768)?-add:add);
+    return rounded_h(v<0?32768:v?0:sign&c,v<0?-v:v,48,f);
+}

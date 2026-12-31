@@ -1,0 +1,41 @@
+{
+  "base": "3f878585ca2376916c3bf3fb4fa878905fa56f15de50dad08e3c824f46fefe72",
+  "result": "5d47479caaf2c514dd7a8c9cb981bfc821221434f9261003432f4531817fe5f7",
+  "edits": [
+    [
+      46,
+      47,
+      [
+        "@@ -10400,7 +10410,15 @@\n",
+        " \t    predicate->isEqualTo(kKextRequestPredicateAuxKCBundleAvailable) ||\n",
+        " \t    predicate->isEqualTo(kKextRequestPredicateDaemonReady)) {\n",
+        " \t\tif (!iokitDaemonAvailable()) {\n",
+        "+#if defined(ARM64_BOARD_CONFIG_BCM2837)\n",
+        "+\t\t\t/* The stock job cache can still start driverkitd. This port\n",
+        "+\t\t\t * has no dynamic collections. Reject the request and use\n",
+        "+\t\t\t * the normal locked IPC cleanup without granting access. */\n",
+        "+\t\t\tresult = kOSKextReturnDisabled;\n",
+        "+\t\t\tgoto finish;\n",
+        "+#else\n",
+        " \t\t\tpanic(\"Received unexpected request in environment where \" kIOKitDaemonName \" is unavailable\");\n",
+        "+#endif\n",
+        " \t\t}\n",
+        " \t\tif (hostPriv == HOST_PRIV_NULL) {\n",
+        " \t\t\tOSKextLog(/* kext */ NULL,\n",
+        "@@ -12933,7 +12951,11 @@\n",
+        " \t\treturn kOSKextReturnInvalidArgument;\n",
+        " \t}\n",
+        " \tif (!iokitDaemonAvailable()) {\n",
+        "+#if defined(ARM64_BOARD_CONFIG_BCM2837)\n",
+        "+\t\treturn kOSKextReturnDisabled;\n",
+        "+#else\n",
+        " \t\tpanic(\"Received unexpected request in environment where \" kIOKitDaemonName \" is unavailable\");\n",
+        "+#endif\n",
+        " \t}\n",
+        " \n",
+        " \tif (serverDUI != NULL) {\n",
+        "@@ -15715,7 +15737,11 @@ OSKext::foreachKextInBacktrace(\n"
+      ]
+    ]
+  ]
+}

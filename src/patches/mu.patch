@@ -1,0 +1,178 @@
+diff --git a/BootShim/BootShim.S b/BootShim/BootShim.S
+index eb4311f..009e768 100644
+--- a/BootShim/BootShim.S
++++ b/BootShim/BootShim.S
+@@ -30,2 +30,22 @@ _CopyLoop:
+   b.ne  _CopyLoop
++
++  /* Copy an appended HakiOS XNUP to the reserved physical RAM window. */
++  ldr   w2, [x4]
++  movz  w3, #0x4E58
++  movk  w3, #0x5055, lsl #16
++  cmp   w2, w3
++  b.ne  _NoHakiosPayload
++  ldr   w6, [x4, #4]
++  ldr   x7, =0x03FFeff8       /* 64 MiB reservation minus header and guard */
++  cmp   x6, x7
++  b.hi  _NoHakiosPayload
++  add   x6, x6, #23           /* header plus 16-byte alignment */
++  and   x6, x6, #~15
++  ldr   x5, =0x74000000
++_CopyHakiosPayload:
++  ldp   x2, x3, [x4], #16
++  stp   x2, x3, [x5], #16
++  subs  x6, x6, #16
++  b.ne  _CopyHakiosPayload
++_NoHakiosPayload:
+   ldr   x5, =FD_BASE
+diff --git a/Platforms/Samsung/gta4lPkg/DeviceBuild.py b/Platforms/Samsung/gta4lPkg/DeviceBuild.py
+index b94c50f..183a485 100644
+--- a/Platforms/Samsung/gta4lPkg/DeviceBuild.py
++++ b/Platforms/Samsung/gta4lPkg/DeviceBuild.py
+@@ -63,3 +63,3 @@ class SettingsManager (UpdateSettingsManager, SetupSettingsManager, PrEvalSettin
+             RequiredSubmodule ("Common/Mu_OEM_Sample", True),
+-            RequiredSubmodule ("Mu_Basecore", True),
++            RequiredSubmodule ("Mu_Basecore", False),
+             RequiredSubmodule ("Silicium-ACPI", True),
+diff --git a/Platforms/Samsung/gta4lPkg/Include/APRIORI.inc b/Platforms/Samsung/gta4lPkg/Include/APRIORI.inc
+index 11e7f49..fd4999b 100644
+--- a/Platforms/Samsung/gta4lPkg/Include/APRIORI.inc
++++ b/Platforms/Samsung/gta4lPkg/Include/APRIORI.inc
+@@ -28,3 +28,2 @@ APRIORI DXE {
+ 
+-  INF UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.inf
+ 
+@@ -66,3 +65,2 @@ APRIORI DXE {
+   INF MdeModulePkg/Universal/HiiDatabaseDxe/HiiDatabaseDxe.inf
+-  INF UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.inf
+   INF MdeModulePkg/Universal/BdsDxe/BdsDxe.inf
+@@ -75,4 +73,2 @@ APRIORI DXE {
+   INF Binaries/gta4l/QcomPkg/Drivers/UsbfnDwc3Dxe/UsbfnDwc3Dxe.inf
+-  INF Binaries/generic/QcomPkg/Drivers/XhciPciEmulationDxe/XhciPciEmulationDxe.inf
+-  INF Binaries/generic/QcomPkg/Drivers/XhciDxe/XhciDxe.inf
+ 
+diff --git a/Platforms/Samsung/gta4lPkg/Include/DXE.inc b/Platforms/Samsung/gta4lPkg/Include/DXE.inc
+index 51cabbf..c423398 100644
+--- a/Platforms/Samsung/gta4lPkg/Include/DXE.inc
++++ b/Platforms/Samsung/gta4lPkg/Include/DXE.inc
+@@ -70,4 +70,2 @@
+   INF Binaries/gta4l/QcomPkg/Drivers/UsbfnDwc3Dxe/UsbfnDwc3Dxe.inf
+-  INF Binaries/generic/QcomPkg/Drivers/XhciPciEmulationDxe/XhciPciEmulationDxe.inf
+-  INF Binaries/generic/QcomPkg/Drivers/XhciDxe/XhciDxe.inf
+ 
+@@ -85,6 +83,2 @@
+ 
+-  INF UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.inf
+-  INF UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.inf
+-  INF DarwinBootPkg/Driver/DarwinBoot.inf
+-  INF UniXNUPkg/Application/UniXNU/UniXNU.inf
+   INF MdeModulePkg/Universal/BdsDxe/BdsDxe.inf
+diff --git a/Platforms/Samsung/gta4lPkg/Library/MemoryMapLib/MemoryMapLib.c b/Platforms/Samsung/gta4lPkg/Library/MemoryMapLib/MemoryMapLib.c
+index 4be46dd..abe4a2a 100644
+--- a/Platforms/Samsung/gta4lPkg/Library/MemoryMapLib/MemoryMapLib.c
++++ b/Platforms/Samsung/gta4lPkg/Library/MemoryMapLib/MemoryMapLib.c
+@@ -22,2 +22,4 @@ gMemoryDescriptor[] = {
+   {"MMU PageTables",     0x5FF8D000, 0x00003000, AddMem, SYS_MEM, SYS_MEM_CAP, BsData, WRITE_BACK_XN},
++  // Reserve XNUP in the gta4l free run below the Darwin window.
++  {"HakiOS XNUP",        0x74000000, 0x04000000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
+   {"UEFI Stack",         0x5FF90000, 0x00040000, AddMem, SYS_MEM, SYS_MEM_CAP, BsData, WRITE_BACK_XN},
+diff --git a/Platforms/Samsung/gta4lPkg/gta4l.dsc b/Platforms/Samsung/gta4lPkg/gta4l.dsc
+index 3424f50..14d8558 100644
+--- a/Platforms/Samsung/gta4lPkg/gta4l.dsc
++++ b/Platforms/Samsung/gta4lPkg/gta4l.dsc
+@@ -78,3 +78,2 @@
+   #
+-  UniXNULib|UniXNUPkg/Library/UniXNULib/UniXNULib.inf
+ 
+@@ -89,5 +88 @@
+   #
+-  UniXNUPkg/Application/UniXNU/UniXNU.inf
+-  UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.inf
+-  UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.inf
+-  DarwinBootPkg/Driver/DarwinBoot.inf
+diff --git a/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManager.c b/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManager.c
+index 9b18ddb..bef0066 100644
+--- a/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManager.c
++++ b/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManager.c
+@@ -199,2 +199,75 @@ PlatformBootManagerWaitCallback (IN UINT16 TimeoutRemain)
+ 
++#define HAKIOS_XNUP_BASE       0x74000000ULL
++#define HAKIOS_XNUP_MAX_SIZE   0x04000000ULL
++#define HAKIOS_XNUP_MAGIC      0x50554E58U  // "XNUP"
++
++typedef struct {
++  UINT32 Magic;
++  UINT32 Size;
++} HAKIOS_XNUP_HEADER;
++
++typedef struct {
++  CHAR8  Name[16];
++  UINT32 Size;
++  UINT32 Reserved;
++} HAKIOS_XNUP_ENTRY;
++
++STATIC
++EFI_STATUS
++TryStartHakiosPayload (
++  VOID
++  )
++{
++  HAKIOS_XNUP_HEADER *Header;
++  UINT8              *Cursor;
++  UINT8              *End;
++
++  Header = (HAKIOS_XNUP_HEADER *)(UINTN)HAKIOS_XNUP_BASE;
++  if (Header->Magic != HAKIOS_XNUP_MAGIC ||
++      Header->Size > HAKIOS_XNUP_MAX_SIZE - sizeof (*Header) ||
++      Header->Size < sizeof (HAKIOS_XNUP_ENTRY))
++  {
++    return EFI_NOT_FOUND;
++  }
++
++  Cursor = (UINT8 *)(Header + 1);
++  End    = Cursor + Header->Size;
++  while ((UINTN)(End - Cursor) >= sizeof (HAKIOS_XNUP_ENTRY)) {
++    HAKIOS_XNUP_ENTRY *Entry;
++    UINTN              Remaining;
++    UINTN              PaddedSize;
++
++    Entry     = (HAKIOS_XNUP_ENTRY *)Cursor;
++    Remaining = (UINTN)(End - Cursor) - sizeof (*Entry);
++    if (Entry->Name[0] == '\0') {
++      return EFI_NOT_FOUND;
++    }
++    if (Entry->Reserved != 0 || Entry->Size > Remaining || Entry->Size > MAX_UINTN - 15) {
++      return EFI_COMPROMISED_DATA;
++    }
++    PaddedSize = (Entry->Size + 15) & ~(UINTN)15;
++    if (PaddedSize > Remaining) {
++      return EFI_COMPROMISED_DATA;
++    }
++
++    if (AsciiStrnCmp (Entry->Name, "loader.efi", sizeof (Entry->Name)) == 0) {
++      EFI_HANDLE ChildImage;
++      EFI_STATUS Status;
++
++      Status = gBS->LoadImage (FALSE, gImageHandle, NULL, (VOID *)(Entry + 1), Entry->Size, &ChildImage);
++      if (EFI_ERROR (Status)) {
++        DEBUG ((DEBUG_ERROR, "HakiOS XNUP: LoadImage failed: %r\n", Status));
++        return Status;
++      }
++      Status = gBS->StartImage (ChildImage, NULL, NULL);
++      DEBUG ((DEBUG_ERROR, "HakiOS XNUP: loader returned: %r\n", Status));
++      return Status;
++    }
++
++    Cursor += sizeof (*Entry) + PaddedSize;
++  }
++
++  return EFI_COMPROMISED_DATA;
++}
++
+ VOID
+@@ -205,2 +278,5 @@ PlatformBootManagerUnableToBoot ()
+ 
++  // Start the RAM-only HakiOS payload when the Android BOOT image supplied one.
++  TryStartHakiosPayload ();
++
+   // Execute Secondary Unable To Boot
